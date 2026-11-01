@@ -1,0 +1,17 @@
+# Build outputs (Source/Win/build.sh, Source/Linux/build.sh)
+obj/
+Release/
+*.exe
+*.o
+*.obj
+*.lib
+*.exp
+*.pdb
+
+# Python
+__pycache__/
+
+# Found-key logs (-logfile) and MultiversX PEM files hold PRIVATE KEYS:
+# never commit them.
+*.txt
+*.pem

@@ -1,0 +1,13 @@
+# Text files: stored with LF in the repository, checked out with the system's
+# own line endings (CRLF on Windows, LF on Linux).
+* text=auto
+
+# Shell scripts and GNU assembly must stay LF everywhere: bash fails on CRLF
+# ($'\r': command not found), even in Git Bash on Windows.
+*.sh text eol=lf
+*.S text eol=lf
+
+# Patches must apply byte-exact.
+*.patch -text
+
+*.exe binary
