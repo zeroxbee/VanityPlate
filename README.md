@@ -27,6 +27,9 @@ wallets.
 - **Tells you how long:** the odds before it starts, the expected time at your
   GPU's measured speed, the search time of every match, and `-benchmark` for
   your GPU's numbers.
+- **Automatic keyspace hopping:** every 2 minutes (`-hoptime <s>` to change it)
+  the search jumps to a fresh random key, so it keeps moving through random parts
+  of the keyspace instead of walking one long stretch from a single key.
 
 ## Speed (on an RTX 5080)
 
