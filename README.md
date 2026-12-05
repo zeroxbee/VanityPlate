@@ -54,6 +54,7 @@ SOL     535.9 Mkey/s     517.3 Mkey/s
 XLM     535.8 Mkey/s     520.3 Mkey/s
 ALGO    535.4 Mkey/s     520.3 Mkey/s
 EGLD    535.6 Mkey/s     512.1 Mkey/s
+ONION   10.019 Gkey/s    (prefixes only)
 --------------------------------------------
 ```
 
