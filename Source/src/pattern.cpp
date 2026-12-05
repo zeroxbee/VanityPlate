@@ -47,6 +47,7 @@ static const char* coinName(Coin coin) {
         case Coin::XMR:  return "Monero (primary address 4...)";
         case Coin::BC1Q: return "Bitcoin SegWit (bc1q, P2WPKH)";
         case Coin::ATOM: return "Cosmos (ATOM)";
+        case Coin::ONION: return "Tor onion service (v3 .onion)";
     }
     return "?";
 }
@@ -61,12 +62,14 @@ int fullLength(Coin coin, const std::string& hrp) {
         case Coin::XMR:  return 95;                               // start: chars 0-10, end: 77-94
         case Coin::BC1Q: return 42;
         case Coin::ATOM: return (int)hrp.size() + 1 + 38;
+        case Coin::ONION: return 56;                              // 56 base32 chars (+ ".onion")
         default:         return 34;                               // BTC, TRX, LTC, DOGE
     }
 }
 
 // Where the part after a '.' ends: the address end (0 = prefix-only coins).
 static int fillEnd(Coin coin, const std::string& hrp) {
+    if (coin == Coin::ONION) return 0;                       // prefixes only (the end carries the checksum)
     return fullLength(coin, hrp);
 }
 
@@ -105,6 +108,11 @@ static std::string expand(Coin coin, std::string p, const std::string& hrp) {
         if (p.compare(0, lead.size(), lead) != 0) p = lead + p;   // optional: '1' never occurs in bech32 data
     }
     if (coin == Coin::XLM || coin == Coin::ALGO) p = upper(p);
+    if (coin == Coin::ONION) {
+        p = lower(p);
+        if (p.size() >= 6 && p.compare(p.size() - 6, 6, ".onion") == 0)
+            throw std::invalid_argument("leave out \".onion\": the pattern is the start of the address, e.g. -matching cafe");
+    }
     const size_t fills = std::count(p.begin(), p.end(), FILL);
     if (coin == Coin::SOL) {
         if (fills == 0) return p + std::string(std::max(0, SOL_PREFIX - (int)p.size()), WILD);
@@ -243,6 +251,15 @@ static void validate(Coin coin, const std::string& p, const std::string& hrp) {
                 if (p[i] != WILD && !in(BECH32, p[i])) fail(std::string("Invalid bech32 character '") + p[i] + "' - valid: " + BECH32 + " " + bech32Msg);
             break;
         }
+        case Coin::ONION:
+            for (size_t i = 0; i < p.size(); ++i) {
+                const char c = p[i];
+                if (c == WILD) continue;
+                if (!in("abcdefghijklmnopqrstuvwxyz234567", c))
+                    fail(std::string("Invalid character '") + c + "' - onion addresses use a-z and 2-7 (no 0, 1, 8, 9); _ = any");
+                if (i >= 34) fail("Onion: up to the first 34 characters can be fixed (a prefix search)");
+            }
+            break;
         case Coin::BC1Q:
             if (p.compare(0, 4, "bc1q") != 0) fail("bc1q patterns must start with bc1q");
             for (size_t i = 4; i < p.size(); ++i)
@@ -395,6 +412,11 @@ static double expectedKeys(Coin coin, const std::string& p, const std::string& h
         for (char c : body) if (c != WILD) ++fixed;
         expected = std::pow(32.0, fixed);
         if (coin == Coin::XLM) expected /= (body[0] != WILD ? 32.0 : 1.0) * (body[1] != WILD ? 8.0 : 1.0);
+        fixedDisplay = std::to_string(fixed);
+    } else if (coin == Coin::ONION) {
+        int fixed = 0;
+        for (char c : p) if (c != WILD) ++fixed;
+        expected = std::pow(32.0, fixed);
         fixedDisplay = std::to_string(fixed);
     } else {                                                   // ETH
         int fixed = 0;

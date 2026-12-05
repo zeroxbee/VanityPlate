@@ -33,8 +33,9 @@
 //   XLM = Stellar (G...), ALGO = Algorand, EGLD = MultiversX (erd1...): the
 //   ed25519 public key in base32 / bech32 (kernels_sol.cu, seed_step<W, true>),
 //   ATOM = Cosmos (cosmos1..., or another chain's prefix): bech32 of BTC's
-//   hash160 = bc1q's data part, so it runs the bc1q kernel (kernelCoin).
-enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM };
+//   hash160 = bc1q's data part, so it runs the bc1q kernel (kernelCoin),
+//   ONION = Tor v3 onion service address (base32 of the ed25519 key; kernels_onion.cu).
+enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM, ONION };
 
 inline const char* coinLabel(Coin c) {
     switch (c) {
@@ -49,6 +50,7 @@ inline const char* coinLabel(Coin c) {
         case Coin::XLM:  return "XLM";
         case Coin::ALGO: return "ALGO";
         case Coin::EGLD: return "EGLD";
+        case Coin::ONION: return "ONION";
         default:         return "ATOM";
     }
 }

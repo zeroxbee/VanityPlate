@@ -13,6 +13,7 @@
 #include "kernels_xmr_end.h"
 #include "kernels_sol.h"
 #include "kernels_seed_end.h"
+#include "kernels_onion.h"
 #include "hex_utils.h"
 #include "keygen.h"
 #include "precomp.h"
@@ -628,6 +629,10 @@ void Dispatcher::parseKey(const std::string& publicKeyHex) {
         m_seed.s[i] = 0;
         for (int k = 0; k < 8; ++k) m_seed.s[i] = (m_seed.s[i] << 8) | b[8 * i + k];
     }
+    // Onion: the secret scalar is a0 + 8k (no reduction: Tor stores it as is), and it has to stay below
+    // 2^255 with bit 254 set. The host's a0 has bit 253 clear, so k < 2^240 is far inside the margin:
+    // the offset's top limb is 0 (k = seed + id * 2^192 + offset < 2^210).
+    if (m_coin == Coin::ONION) m_seed.s[3] = 0;
 }
 
 Dispatcher::~Dispatcher() {
@@ -677,23 +682,25 @@ void Dispatcher::allocateDevice() {
     cudaDeviceProp prop;
     cudaGetDeviceProperties(&prop, m_deviceId);
     const bool xmr = (m_coin == Coin::XMR), sol = isSeedEd(m_coin), bits = isBitsEd(m_coin);
+    const bool onion = (m_coin == Coin::ONION);
     if (m_xmrEnd && m_blockSize > xmrEndMaxBlockSize()) m_blockSize = xmrEndMaxBlockSize();
     int blocksPerSM = m_end ? endStepBlocksPerSM(bits, m_blockSize)
                     : sol ? solStepBlocksPerSM(bits, m_blockSize) : m_xmrEnd ? xmrEndBlocksPerSM(m_blockSize)
-                    : xmr ? edStepBlocksPerSM(m_blockSize)
+                    : xmr ? edStepBlocksPerSM(m_blockSize) : onion ? onionStepBlocksPerSM(m_blockSize)
                     : stepBlocksPerSM(kernelCoin(m_coin), m_btcChecksum, m_blockSize);
     if (blocksPerSM < 1) {
         // The requested block size needs more registers than an SM has (the
         // kernel's register count depends on the build): use the largest
         // block size that can launch instead of failing.
         uint32_t fit = m_end ? endStepMaxBlockSize(bits) : sol ? solStepMaxBlockSize(bits) : m_xmrEnd ? xmrEndMaxBlockSize()
-                     : xmr ? edStepMaxBlockSize() : stepMaxBlockSize(kernelCoin(m_coin), m_btcChecksum);
+                     : xmr ? edStepMaxBlockSize() : onion ? onionStepMaxBlockSize()
+                     : stepMaxBlockSize(kernelCoin(m_coin), m_btcChecksum);
         std::cout << "Note: block size " << m_blockSize << " can't launch with this build; using "
                   << fit << std::endl;
         m_blockSize = fit;
         blocksPerSM = std::max(1, m_end ? endStepBlocksPerSM(bits, m_blockSize)
                                     : sol ? solStepBlocksPerSM(bits, m_blockSize) : m_xmrEnd ? xmrEndBlocksPerSM(m_blockSize)
-                                    : xmr ? edStepBlocksPerSM(m_blockSize)
+                                    : xmr ? edStepBlocksPerSM(m_blockSize) : onion ? onionStepBlocksPerSM(m_blockSize)
                                     : stepBlocksPerSM(kernelCoin(m_coin), m_btcChecksum, m_blockSize));
     }
     m_threads = (uint32_t)(prop.multiProcessorCount * blocksPerSM) * m_blockSize;
@@ -704,6 +711,9 @@ void Dispatcher::allocateDevice() {
     else     debugHitsInit(4000000ULL);
 #endif
     cudaMalloc(&m_dResult, (VANITY_MAX_SCORE + 1) * sizeof(Result));
+    // cudaMalloc doesn't clear: the buffer can hold a previous process's results (same GPU memory),
+    // which the exact-match kernels (onion, Monero end) would report as a hit in their target slot.
+    cudaMemset(m_dResult, 0, (VANITY_MAX_SCORE + 1) * sizeof(Result));
     cudaMalloc(&m_dData1, VANITY_MAX_PATTERN);
     cudaMalloc(&m_dData2, VANITY_MAX_PATTERN);
 
@@ -810,6 +820,17 @@ void Dispatcher::allocateDevice() {
         xmrEndUploadPattern(w1, w2, (uint8_t)target, scoring);
         xmrEndUploadSpend(m_xmrS);
         m_allocated = true;
+        cudaStreamCreate(&m_stream);
+        return;
+    }
+
+    if (onion) {
+        // Tor v3 onion (kernels_onion.cu): prefix chars as 5-bit values, exact matches only (see scoreFloor).
+        uint8_t fixed[ONION_MAX_CHARS] = {}, value[ONION_MAX_CHARS] = {};
+        for (int i = 0; i < ONION_MAX_CHARS && i < m_mode.size; ++i) { fixed[i] = m_mode.data1[i] ? 1 : 0; value[i] = m_mode.data2[i]; }
+        const int target = m_mode.targetScore();
+        if (scoring && (target < 1 || target > VANITY_MAX_SCORE)) throw std::runtime_error("onion: the pattern fixes no character");
+        onionUploadPattern(fixed, value, (uint8_t)target, scoring);
         cudaStreamCreate(&m_stream);
         return;
     }
@@ -985,6 +1006,14 @@ void Dispatcher::initDevice() {
         if (e != cudaSuccess) throw std::runtime_error("table kernel failed: " + cudaErrorWithHint(e));
         return;
     }
+    if (m_coin == Coin::ONION) {
+        onionBuildTables();
+        onionLaunchInit(m_dCenters, m_seed.s, m_pubX, m_pubY, m_threads, m_blockSize, m_stream);
+        cudaStreamSynchronize(m_stream);
+        auto e = cudaGetLastError();
+        if (e != cudaSuccess) throw std::runtime_error("init kernel failed: " + cudaErrorWithHint(e));
+        return;
+    }
     if (m_coin == Coin::XMR) {
         edBuildTables();
         if (m_xmrEnd) xmrEndBuildTables();
@@ -1025,6 +1054,8 @@ void Dispatcher::dispatch(uint32_t steps) {
         xmrEndLaunchStep(m_dCenters, m_dResult, m_threads, steps, m_stepBase, m_blockSize, m_stream);
     else if (m_coin == Coin::XMR)
         edLaunchStep(m_dCenters, m_dResult, m_threads, steps, m_stepBase, m_blockSize, m_stream);
+    else if (m_coin == Coin::ONION)
+        onionLaunchStep(m_dCenters, m_dResult, m_threads, steps, m_stepBase, m_blockSize, m_stream);
     else
         launchStep(kernelCoin(m_coin), m_btcChecksum, m_dCenters, m_dResult, m_threads, steps, m_stepBase, m_blockSize, m_stream);
 
@@ -1046,7 +1077,7 @@ void Dispatcher::dispatch(uint32_t steps) {
     // (Monero: one address per point, no GLV.)
     if (isSeedEd(m_coin))
         m_totalHashes += (uint64_t)m_threads * steps * VANITY_SOL_BATCH;
-    else if (m_coin == Coin::XMR)
+    else if (m_coin == Coin::XMR || m_coin == Coin::ONION)
         m_totalHashes += (uint64_t)m_threads * steps * (2 * VANITY_ED_GROUP_HALF + 1);
     else
         m_totalHashes += (uint64_t)m_threads * steps * (2 * VANITY_GROUP_HALF + 1) * 6;
@@ -1158,6 +1189,16 @@ std::string Dispatcher::formatAddress(const uint8_t hash[20]) const {
         for (int k = 6; k >= 0; --k) { last[k] = B58[n % 58]; n /= 58; }
         return "..." + xmrBlockChars(v) + std::string(last, 7);
     }
+    if (m_coin == Coin::ONION) {                         // public key bytes 0..19: the first 32 base32 chars
+        static const char B32[] = "abcdefghijklmnopqrstuvwxyz234567";
+        std::string out;
+        uint32_t acc = 0; int bits = 0;
+        for (int i = 0; i < 20; ++i) {
+            acc = (acc << 8) | hash[i]; bits += 8;
+            while (bits >= 5) { out += B32[(acc >> (bits - 5)) & 31]; bits -= 5; }
+        }
+        return out;
+    }
     if (m_coin == Coin::XMR) {                           // the first block, 8 bytes big-endian
         uint64_t v = 0;
         for (int i = 0; i < 8; ++i) v = (v << 8) | hash[i];
@@ -1187,7 +1228,8 @@ void Dispatcher::resultKey(const Result& r, uint64_t res[4]) const {
 // score without position 27, which turns the checksum pre-filter on from the
 // first key (coin_btc.cuh). Same position-0 rule as the kernels.
 uint8_t Dispatcher::scoreFloor() const {
-    if (m_xmrEnd) return (uint8_t)(m_mode.targetScore() - 1);   // the kernel reports exact matches only
+    if (m_xmrEnd || m_coin == Coin::ONION)                       // the kernel reports exact matches only
+        return (uint8_t)std::max(0, m_mode.targetScore() - 1);
     if (!m_onFound || !m_btcChecksum || !(m_coin == Coin::BTC || isB58v(m_coin)) || m_mode.data1[27] == 0)
         return 0;
     int s = (m_coin == Coin::BTC) ? (m_mode.data1[0] == (uint8_t)'1' ? 1 : 0) : (m_mode.data1[0] != 0 ? 1 : 0);
@@ -1204,7 +1246,7 @@ void Dispatcher::setXmrSpend(const uint8_t S[32]) {
 void Dispatcher::uploadScoreMax() {
     if (m_end) endUpdateScoreMax(m_scoreMax);
     else if (isSeedEd(m_coin)) solUpdateScoreMax(m_scoreMax);
-    else if (m_xmrEnd) {}                                // exact matches only: no score to upload
+    else if (m_xmrEnd || m_coin == Coin::ONION) {}       // exact matches only: no score to upload
     else if (m_coin == Coin::XMR) xmrUpdateScoreMax(m_scoreMax);
     else                     updateScoreMax(m_scoreMax);  // update GPU __constant__
 }
@@ -1233,7 +1275,7 @@ void Dispatcher::printResult(const Result& r, int score) {
               << "  Time: " << std::setw(5) << seconds
               << "s Score: " << std::setw(2) << score
               << " Private: 0x" << strPrivate
-              << " " << (m_xmrEnd ? "End" : m_coin == Coin::XMR || isSeedEd(m_coin) ? "Prefix" : m_mode.transformName().c_str())
+              << " " << (m_xmrEnd ? "End" : m_coin == Coin::XMR || m_coin == Coin::ONION || isSeedEd(m_coin) ? "Prefix" : m_mode.transformName().c_str())
               << ": " << strAddress
               << " Phi: " << r.variant
               << std::endl;
@@ -1308,13 +1350,13 @@ void Dispatcher::prepare() {
     allocateDevice();
 
     std::cout << "Initializing " << m_threads << " threads, "
-              << (isSeedEd(m_coin) ? VANITY_SOL_BATCH : m_coin == Coin::XMR ? 2 * VANITY_ED_GROUP_HALF + 1 : 2 * VANITY_GROUP_HALF + 1)
+              << (isSeedEd(m_coin) ? VANITY_SOL_BATCH : m_coin == Coin::XMR || m_coin == Coin::ONION ? 2 * VANITY_ED_GROUP_HALF + 1 : 2 * VANITY_GROUP_HALF + 1)
               << " keys per step each..." << std::endl;
     initDevice();
     if (m_quit) return;
 
     // Start CPU workers if enabled
-    if (m_useCpu && (m_coin == Coin::XMR || isSeedEd(m_coin))) {
+    if (m_useCpu && (m_coin == Coin::XMR || m_coin == Coin::ONION || isSeedEd(m_coin))) {
         std::cout << "Note: no CPU worker for " << coinLabel(m_coin) << " (the GPU is >100x faster); -c ignored" << std::endl;
         m_useCpu = false;
     }
@@ -1402,6 +1444,8 @@ void Dispatcher::reseed(const std::string& publicKeyHex) {
     cudaMemset(m_dResult, 0, (VANITY_MAX_SCORE + 1) * sizeof(Result));
     if (m_coin == Coin::XMR) {
         edLaunchInit(m_dCenters, m_seed.s, m_pubX, m_pubY, m_threads, m_blockSize, m_stream);
+    } else if (m_coin == Coin::ONION) {
+        onionLaunchInit(m_dCenters, m_seed.s, m_pubX, m_pubY, m_threads, m_blockSize, m_stream);
     } else if (!isSeedEd(m_coin)) {                     // secp256k1: new centers from the byte table
         launchInit(m_dPrecomp, m_dCenters, m_dResult,
                    m_seed, m_pubX, m_pubY, m_threads, m_blockSize, m_stream);

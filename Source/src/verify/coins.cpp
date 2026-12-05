@@ -2,6 +2,7 @@
 // Copyright (C) 2026 zeroxbee
 // VanityPlate check module: addresses and import lines (see coins.h).
 #include "coins.h"
+#include <cctype>
 #include "secp256k1.h"
 #include "encode.h"
 #include "ed25519.h"
@@ -225,6 +226,50 @@ std::vector<std::string> seedKeyLines(Coin coin, const Bytes& seed) {
             return lines;
         }
     }
+}
+
+// ---------------------------------------------------------------- Tor onion
+bool onionScalarValid(const U256& a) {
+    return !a.bit(0) && !a.bit(1) && !a.bit(2) && a.bit(254) && !a.bit(255);
+}
+
+Bytes onionPublicKey(const U256& a) {
+    return ed::encode(ed::mul(a, ed::base()));
+}
+
+std::string onionAddressOfPub(const Bytes& pub32) {
+    static const char dot[] = ".onion checksum";
+    Bytes in(dot, dot + 15);
+    in.insert(in.end(), pub32.begin(), pub32.end());
+    in.push_back(0x03);
+    const Bytes h = sha3_256(in);
+    Bytes d = pub32;
+    d.push_back(h[0]); d.push_back(h[1]); d.push_back(0x03);
+    std::string s = base32(d);                                       // RFC 4648, upper case
+    for (auto& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+static Bytes onionHeader(const char* text) {                        // 29 chars + 3 NULs = 32 bytes
+    Bytes h(text, text + 29);
+    h.resize(32, 0);
+    return h;
+}
+
+Bytes onionSecretKeyFile(const U256& a, const Bytes& prefix32) {
+    Bytes f = onionHeader("== ed25519v1-secret: type0 ==");
+    uint8_t b[32];
+    a.toBytesLE(b);
+    f.insert(f.end(), b, b + 32);
+    for (auto& x : b) x = 0;
+    f.insert(f.end(), prefix32.begin(), prefix32.end());
+    return f;
+}
+
+Bytes onionPublicKeyFile(const Bytes& pub32) {
+    Bytes f = onionHeader("== ed25519v1-public: type0 ==");
+    f.insert(f.end(), pub32.begin(), pub32.end());
+    return f;
 }
 
 } // namespace check

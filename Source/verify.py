@@ -16,6 +16,8 @@ anywhere: standard library only, all the math in this one file.
              xlm: the secret key S... (or the seed hex)
              algo: the 25 words (in quotes) (or the seed hex)
              egld: a PEM file (or the seed hex)
+             onion: the key folder VanityPlate wrote (or its hs_ed25519_secret_key);
+                    also checks hs_ed25519_public_key and hostname when they're there
 
   python verify.py combine <coin> <your secret> <offset> [variant] [-hrp ...] [-address ...]
       Bring-your-own-public-key results (vanityplate -pubkey): your secret +
@@ -94,7 +96,7 @@ def seed_pubkey(seed):                  # a = clamp(SHA-512(seed)[:32]), A = a *
 
 
 # ---------------------------------------------------------------- hashes
-def keccak256(data):                    # Keccak with 0x01 padding (Ethereum, Monero; not SHA3-256)
+def keccak256(data, pad=0x01):          # Keccak with 0x01 padding (Ethereum, Monero); pad 0x06 = SHA3-256
     RC = [0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000, 0x000000000000808B,
           0x0000000080000001, 0x8000000080008081, 0x8000000000008009, 0x000000000000008A, 0x0000000000000088,
           0x0000000080008009, 0x000000008000000A, 0x000000008000808B, 0x800000000000008B, 0x8000000000008089,
@@ -103,7 +105,7 @@ def keccak256(data):                    # Keccak with 0x01 padding (Ethereum, Mo
     ROT = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14]
     M = 2**64 - 1
     rol = lambda v, n: ((v << n) | (v >> (64 - n))) & M if n else v
-    msg = bytearray(data) + b"\x01"
+    msg = bytearray(data) + bytes([pad])
     while len(msg) % 136: msg += b"\x00"
     msg[-1] |= 0x80
     A = [0] * 25
@@ -205,6 +207,10 @@ def sha512_256(data):
         try: return hashlib.new("sha512_256", data).digest()
         except ValueError: pass
     return _sha512_256(data)
+
+
+def sha3_256(data):                     # FIPS 202 (Tor's onion checksum)
+    return keccak256(data, 0x06) if PURE else hashlib.sha3_256(data).digest()
 
 
 def sha256(data): return hashlib.sha256(data).digest()
@@ -480,6 +486,35 @@ def seed_lines(coin, seed):
     return [("Address", bech32("erd", pub)), ("Seed", seed.hex())]
 
 
+ONION_SK_HEADER = b"== ed25519v1-secret: type0 ==\x00\x00\x00"
+ONION_PK_HEADER = b"== ed25519v1-public: type0 ==\x00\x00\x00"
+
+
+def onion_address(pub):                 # base32(A | SHA3-256(".onion checksum" | A | 3)[:2] | 3), lowercase
+    chk = sha3_256(b".onion checksum" + pub + b"\x03")[:2]
+    return base64.b32encode(pub + chk + b"\x03").decode().lower()
+
+
+def onion_lines(path):                  # a key folder, or its hs_ed25519_secret_key
+    folder = path if os.path.isdir(path) else None
+    sk = open(os.path.join(folder, "hs_ed25519_secret_key") if folder else path, "rb").read()
+    if len(sk) != 96 or sk[:32] != ONION_SK_HEADER: raise ValueError("not a Tor v3 hs_ed25519_secret_key file (96 bytes, ed25519v1-secret header)")
+    a = int.from_bytes(sk[32:64], "little")
+    if a % 8 or a >> 254 != 1: raise ValueError("the secret scalar isn't clamped (low 3 bits 0, bit 254 set, bit 255 clear)")
+    pub = ed_mul(a)
+    addr = onion_address(pub) + ".onion"
+    lines = [("Address", addr), ("Secret key file", "OK (header, clamped scalar)")]
+    if folder:
+        pk_file, host_file = os.path.join(folder, "hs_ed25519_public_key"), os.path.join(folder, "hostname")
+        if os.path.exists(pk_file):
+            pk = open(pk_file, "rb").read()
+            lines.append(("Public key file", "OK (matches the secret)" if pk == ONION_PK_HEADER + pub else "DOES NOT MATCH the secret key"))
+        if os.path.exists(host_file):
+            host = open(host_file, "rb").read().decode(errors="replace").strip()
+            lines.append(("hostname file", "OK" if host == addr else f"DOES NOT MATCH ({host})"))
+    return lines
+
+
 def hex32(s, what="key"):
     s = s[2:] if s[:2] in ("0x", "0X") else s
     if len(s) != 64: raise ValueError(f"the {what} is 64 hex characters, got {len(s)}")
@@ -562,6 +597,9 @@ def main(argv):
                 s = (s + int(args[2], 16)) % L
             v = int.from_bytes(hex32(view, "secret view key"), "little") if view is not None else None
             lines = xmr_lines(s, v)
+        elif coin == "onion":
+            if combine: raise ValueError("onion has no combine (no -pubkey mode: Tor needs the whole expanded secret)")
+            lines = onion_lines(" ".join(args[1:]))
         elif coin in ("sol", "xlm", "algo", "egld"):
             if combine: raise ValueError(f"{coin} has no combine: its search hashes the secret seed (no -pubkey mode)")
             lines = seed_lines(coin, parse_seed(coin, " ".join(args[1:])))
@@ -574,7 +612,8 @@ def main(argv):
     for name, value in lines: print(f"{name:{width}s} : {value}")
     if expect is not None:
         addr = lines[0][1]
-        same = addr.lower() == expect.lower() if coin == "eth" else addr == expect
+        if coin == "onion" and not expect.lower().endswith(".onion"): expect += ".onion"
+        same = addr.lower() == expect.lower() if coin in ("eth", "onion") else addr == expect
         print("MATCH" if same else f"NO MATCH (expected {expect})")
         return 0 if same else 1
     return 0

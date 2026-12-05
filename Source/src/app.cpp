@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -53,13 +54,14 @@ struct Options {
 
 void usage() {
     std::cout <<
-        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 12 address types\n"
+        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 12 address types and Tor onion services\n"
         "\n"
         "usage: vanityplate -coin <coin> -matching <pattern> [options]\n"
         "\n"
         "  -coin <coin>       btc (legacy 1...), bc1q (SegWit), eth (also every EVM chain), trx (Tron),\n"
         "                     ltc (Litecoin), doge (Dogecoin), atom (Cosmos; -hrp for other chains),\n"
-        "                     xmr (Monero), sol (Solana), xlm (Stellar), algo (Algorand), egld (MultiversX)\n"
+        "                     xmr (Monero), sol (Solana), xlm (Stellar), algo (Algorand), egld (MultiversX),\n"
+        "                     onion (Tor v3 onion service: writes the key folder Tor reads)\n"
         "  -matching <pat>    _ = any character (X is a normal character); short patterns are padded\n"
         "                     with _; one . = the rest is the address end: .dead, 1Moon.dead\n"
         "                     Up to: 40 hex chars (ETH, 0x optional), 34 Base58 chars (BTC, TRX, LTC,\n"
@@ -92,6 +94,7 @@ void usage() {
         "  vanityplate -coin xmr -matching 4AMoon\n"
         "  vanityplate -coin sol -matching Moon.moon      (starts Moon, ends moon)\n"
         "  vanityplate -coin algo -matching MOON.CAFE\n"
+        "  vanityplate -coin onion -matching cafe         (cafe....onion)\n"
         "  vanityplate -benchmark                        (every coin, ~5 minutes)\n"
         "Every option also works with two dashes (--coin). -z <public key> runs the bare search engine.\n"
         "Check any key it prints on your own: python verify.py <coin> <key>\n";
@@ -142,8 +145,8 @@ int parse(int argc, char* argv[], Options& o) {
 
 bool coinFromName(std::string s, Coin& c) {
     for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch);
-    static const char* names[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom" };
-    for (int i = 0; i < 12; ++i) if (s == names[i]) { c = (Coin)i; return true; }
+    static const char* names[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion" };
+    for (int i = 0; i < 13; ++i) if (s == names[i]) { c = (Coin)i; return true; }
     return false;
 }
 
@@ -161,6 +164,7 @@ const char* coinTitle(Coin c) {
         case Coin::XLM:  return "Stellar";
         case Coin::ALGO: return "Algorand";
         case Coin::EGLD: return "MultiversX (EGLD)";
+        case Coin::ONION: return "Tor onion service (v3 .onion)";
     }
     return "?";
 }
@@ -202,7 +206,67 @@ U256 newSecretBelow(const U256& m) {
     }
 }
 
+// A Tor v3 secret scalar a0 from the system generator: clamped (low 3 bits
+// clear, bit 254 set, bit 255 clear) and bit 253 clear too, so that a0 + 8k
+// stays a valid clamped scalar for every offset k the search can report (< 2^210).
+U256 newOnionScalar() {
+    uint8_t b[32];
+    secureRandom(b, 32);
+    b[0] &= 248;
+    b[31] = (uint8_t)((b[31] & 31) | 64);
+    const U256 a = U256::fromBytesLE(b);
+    wipe(b, sizeof b);
+    return a;
+}
+
 std::string pubHex(const check::secp::Point& p) { return check::toHex(check::secp::uncompressedXY(p)); }
+
+// Tor v3: the folder <address>.onion in the current directory with the three
+// files Tor reads. Written under a temporary name and renamed, never over an
+// existing folder; owner-only permissions where the OS has them (Tor refuses a
+// group- or world-readable key directory on Unix). Returns the folder's full
+// path, or "" with `err` set.
+std::string writeOnionFolder(const std::string& addr, const U256& a, const check::Bytes& prefix,
+                             const check::Bytes& pub, std::string& err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::absolute(fs::path(addr + ".onion"), ec);
+    const fs::path tmp = fs::absolute(fs::path("." + addr + ".tmp"), ec);
+    if (fs::exists(dir, ec)) { err = dir.string() + " already exists (not overwritten)"; return ""; }
+    fs::remove_all(tmp, ec);
+    if (!fs::create_directory(tmp, ec)) { err = "can't create " + tmp.string() + ": " + ec.message(); return ""; }
+    fs::permissions(tmp, fs::perms::owner_all, fs::perm_options::replace, ec);
+    check::Bytes secretFile = check::onionSecretKeyFile(a, prefix);
+    const check::Bytes publicFile = check::onionPublicKeyFile(pub);
+    const std::string host = addr + ".onion\n";
+    auto put = [&](const char* name, const uint8_t* data, size_t n) {
+        const fs::path f = tmp / name;
+        std::ofstream o(f, std::ios::binary | std::ios::trunc);
+        o.write((const char*)data, (std::streamsize)n);
+        o.close();
+        fs::permissions(f, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+        return !o.fail();
+    };
+    bool good = put("hs_ed25519_secret_key", secretFile.data(), secretFile.size()) &&
+                put("hs_ed25519_public_key", publicFile.data(), publicFile.size()) &&
+                put("hostname", (const uint8_t*)host.data(), host.size());
+    wipe(secretFile.data(), secretFile.size());
+    // Read the secret key back and check it gives this address.
+    if (good) {
+        std::ifstream in(tmp / "hs_ed25519_secret_key", std::ios::binary);
+        check::Bytes back((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        good = back.size() == 96;
+        if (good) {
+            const U256 a2 = U256::fromBytesLE(back.data() + 32);
+            good = check::onionScalarValid(a2) && check::onionAddressOfPub(check::onionPublicKey(a2)) == addr;
+        }
+        wipe(back.data(), back.size());
+    }
+    if (!good) { fs::remove_all(tmp, ec); err = "writing the key files failed"; return ""; }
+    fs::rename(tmp, dir, ec);
+    if (ec) { err = "can't rename " + tmp.string() + " to " + dir.string() + ": " + ec.message(); return ""; }
+    return dir.string();
+}
 
 void appendLog(const std::string& file, const std::vector<std::string>& lines) {
     std::ofstream f(file, std::ios::app);
@@ -258,6 +322,7 @@ struct Run {
     Mode mode;
     uint32_t blockSize = 0;
     bool xmr = false, seedCoin = false, byopk = false, single = true;
+    bool onion = false;                      // Tor v3: secret = clamped scalar (Key::secret) + prefix (Key::master)
     bool xmrEnd = false, xmrStart = false;   // Monero end pattern; and a start beyond the '4' too
     Mode modeStart, modeEnd;                 // ... split into the two searches
     check::secp::Point userPub;
@@ -289,6 +354,12 @@ void newKey(const Run& r, Key& k) {
     if (r.seedCoin) {
         secureRandom(k.master.data(), k.master.size());
         k.gpuKey = check::toHex(k.master);
+    } else if (r.onion) {
+        k.secret = newOnionScalar();
+        secureRandom(k.master.data(), k.master.size());          // the expanded key's prefix (signing nonces)
+        U256 x, y;
+        check::ed::affine(check::ed::mul(k.secret, check::ed::base()), x, y);
+        k.gpuKey = x.hex() + y.hex();
     } else if (r.xmr) {
         if (!r.byopk) { k.secret = newSecretBelow(check::ed::L()); k.S = check::ed::mul(k.secret, check::ed::base()); }
         else          k.S = r.userS;
@@ -549,7 +620,7 @@ bool processHit(Run& r, Hit& h, int matchNo, std::vector<std::string>& block, bo
         for (int i = 31; i >= 24; --i) { seed[i] = (uint8_t)lo; lo >>= 8; }
         derived = check::seedAddress(coin, seed);
     }
-    if (!r.xmr && !pattern::matches(coin, r.pat.text, r.seedCoin ? derived : found.shown)) {
+    if (!r.xmr && !r.onion && !pattern::matches(coin, r.pat.text, r.seedCoin ? derived : found.shown)) {
         nearMiss = true;
         block = { "Near miss " + (r.seedCoin ? derived : found.shown) + " (the end chars differ), hopping..." };
         wipe(seed.data(), seed.size());
@@ -606,6 +677,31 @@ bool processHit(Run& r, Hit& h, int matchNo, std::vector<std::string>& block, bo
             for (const auto& l : check::xmrKeyLines(h.key.spend2, view2)) block.push_back(l);
             block.push_back(LINE);
         }
+    } else if (r.onion) {
+        // a = a0 + 8 * offset (no reduction: Tor stores the scalar as is), then everything again from a.
+        U256 off8 = offset, a;
+        add(off8, off8, off8); add(off8, off8, off8); add(off8, off8, off8);
+        const bool carry = add(a, h.key.secret, off8) != 0;
+        const check::Bytes pub = check::onionPublicKey(a);
+        const std::string addr = check::onionAddressOfPub(pub);
+        ok = !carry && check::onionScalarValid(a) && addr.compare(0, found.shown.size(), found.shown) == 0 &&
+             pattern::matches(coin, r.pat.text, addr);
+        std::string folder, err;
+        if (ok) folder = writeOnionFolder(addr, a, h.key.master, pub, err);
+        wipe(&a, sizeof a);
+        block = { LINE, head, LINE,
+                  "Address (start)  : " + found.shown + "...",
+                  "Verified address : " + addr + ".onion",
+                  verdict + (ok ? "OK" : "MISMATCH - something went wrong!") };
+        if (ok && !folder.empty()) {
+            block.push_back("Key folder       : " + folder);
+            block.push_back("  (hs_ed25519_secret_key, hs_ed25519_public_key, hostname: copy them into your");
+            block.push_back("   HiddenServiceDir; Tor only needs hs_ed25519_secret_key. Keep that file secret.)");
+        } else if (ok) {
+            block.push_back("Key folder       : NOT WRITTEN - " + err);
+            ok = false;
+        }
+        block.push_back(LINE);
     } else if (r.xmr && r.byopk) {
         // No secret here: the first 11 chars depend on the spend point only.
         const check::ed::Point S2 = check::ed::add(h.key.S, check::ed::mul(check::modm(offset, check::ed::L()), check::ed::base()));
@@ -708,6 +804,7 @@ const BenchCase BENCH[] = {
     { Coin::XLM,  "GAMOONCAFE",   ".MOONCAFEMO" },
     { Coin::ALGO, "MOONCAFEMO",   ".MOONCAFEME" },
     { Coin::EGLD, "cafecafeca",   ".cafscafeca" },  // 7th from the end: q or s only
+    { Coin::ONION, "cafecafeca",  nullptr },        // prefixes only
 };
 
 // What the GPU searches from: a fresh random key, its secret wiped right away
@@ -720,6 +817,12 @@ std::string benchKey(Coin coin, check::Bytes* S) {
         const std::string k = check::toHex(m);
         wipe(m.data(), m.size());
         return k;
+    }
+    if (coin == Coin::ONION) {
+        U256 a = newOnionScalar(), x, y;
+        check::ed::affine(check::ed::mul(a, check::ed::base()), x, y);
+        wipe(&a, sizeof a);
+        return x.hex() + y.hex();
     }
     if (coin == Coin::XMR) {
         U256 s = newSecretBelow(check::ed::L()), x, y;
@@ -827,7 +930,7 @@ int benchMain(Options& o) {
     Coin only{};
     if (!o.coin.empty()) {
         if (!coinFromName(o.coin, only)) {
-            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld)" << std::endl;
+            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion)" << std::endl;
             return 1;
         }
     }
@@ -876,7 +979,7 @@ int benchMain(Options& o) {
         if (c->end && err.empty() && !g_abort) e = benchOne(o, c->coin, c->end, devices, name + " end", err);
         if (g_abort) break;
         std::string row = name + std::string(name.size() < 8 ? 8 - name.size() : 1, ' ') + cell(s);
-        row += c->end ? (e > 0 ? formatKps(e) : "-") : "(as start)";
+        row += c->end ? (e > 0 ? formatKps(e) : "-") : c->coin == Coin::ONION ? "(prefixes only)" : "(as start)";
         std::cout << row << std::endl;
         if (!err.empty()) { std::cout << "  error: " << err << std::endl; anyErr = true; }
     }
@@ -905,7 +1008,7 @@ int appMain(int argc, char* argv[]) {
         return 1;
     }
     if (!coinFromName(o.coin, r.coin)) {
-        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld)" << std::endl;
+        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion)" << std::endl;
         return 1;
     }
     const Coin coin = r.coin;
@@ -936,10 +1039,16 @@ int appMain(int argc, char* argv[]) {
     // Three key families: secp256k1 coins, Monero (ed25519 scalar), seed coins (ed25519 seed).
     r.xmr = coin == Coin::XMR;
     r.seedCoin = isSeedEd(coin);
+    r.onion = coin == Coin::ONION;
 
     // Bring your own public key: parse and check it before anything else.
     r.byopk = !o.pubkey.empty();
     if (r.byopk) {
+        if (r.onion) {
+            std::cerr << "Error: -pubkey isn't supported for onion services: Tor needs the whole expanded secret "
+                         "key on the server, so the result has to be made where the secret is." << std::endl;
+            return 1;
+        }
         if (r.seedCoin) {
             std::cerr << "Error: -pubkey works for the secp256k1 coins and Monero, not " << coinLabel(coin)
                       << ": its search hashes the secret seed itself." << std::endl;

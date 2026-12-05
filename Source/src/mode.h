@@ -45,6 +45,7 @@ public:
     //        with up to 10 suffix chars (the address end)
     //   XLM / ALGO / EGLD: the whole address (56 / 58 / erd1 + 58 chars)
     //   ATOM: up to <hrp>1 + 38 chars, like BC1Q (the last 6 = checksum, must be _)
+    //   ONION: up to the first 34 of the 56 base32 chars (a-z, 2-7), no '.'
     static Mode matching(Coin coin, const std::string& pattern, const std::string& hrp = "cosmos");
 
     // A pattern with a run of 4+ X's: probably written for the old X wildcard.

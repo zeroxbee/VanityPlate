@@ -74,6 +74,9 @@ nvcc --options-file obj/nvcc_cuda_opts.txt -I${SRC} -c ${SRC}/kernels_ed.cu -o o
 echo "[1b2/7] Compiling kernels_xmr_end.cu (ed25519: Monero end patterns)..."
 nvcc --options-file obj/nvcc_cuda_opts.txt -I${SRC} -c ${SRC}/kernels_xmr_end.cu -o obj/kernels_xmr_end.o
 
+echo "[1b3/7] Compiling kernels_onion.cu (ed25519: Tor v3 onion addresses)..."
+nvcc --options-file obj/nvcc_cuda_opts.txt -I${SRC} -c ${SRC}/kernels_onion.cu -o obj/kernels_onion.o
+
 echo "[1c/7] Compiling kernels_sol.cu (ed25519: Solana)..."
 nvcc --options-file obj/nvcc_cuda_opts.txt -I${SRC} -c ${SRC}/kernels_sol.cu -o obj/kernels_sol.o
 
@@ -130,7 +133,7 @@ mkdir -p "$(dirname "${OUTPATH}")"
 
 echo "[LINK] Linking ${OUTPATH}..."
 nvcc --allow-unsupported-compiler -o ${OUTPATH} \
-    obj/kernels.o obj/kernels_ed.o obj/kernels_xmr_end.o obj/kernels_sol.o obj/kernels_seed_end.o obj/dispatcher.o obj/main.o obj/mode.o obj/precomp.o \
+    obj/kernels.o obj/kernels_ed.o obj/kernels_xmr_end.o obj/kernels_onion.o obj/kernels_sol.o obj/kernels_seed_end.o obj/dispatcher.o obj/main.o obj/mode.o obj/precomp.o \
     obj/app.o obj/pattern.o obj/keygen.o \
     obj/verify_bignum.o obj/verify_hash.o obj/verify_secp256k1.o obj/verify_ed25519.o obj/verify_encode.o obj/verify_bip39.o obj/verify_coins.o \
     obj/cpu_worker.o obj/field.o obj/field_asm.o obj/hash_accel.o obj/keccak256.o obj/field_asm_x64_gas.o \

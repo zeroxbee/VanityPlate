@@ -1,12 +1,14 @@
 # VanityPlate
 
-A quite fast CUDA vanity address generator for 12 coins, with
-start and end patterns and wallet-importable keys. Personalized plates for your
-wallets.
+A quite fast CUDA vanity address generator for 12 coins and Tor onion services,
+with start and end patterns and wallet-importable keys. Personalized plates for
+your wallets.
 
 - **12 coins in one:** Bitcoin (legacy and SegWit), Ethereum and every EVM
   chain, Tron, Litecoin, Dogecoin, Cosmos chains, Monero, Solana, Stellar,
   Algorand and MultiversX.
+- **Tor onion services:** v3 `.onion` addresses with your prefix, ~10 Gkey/s
+  (8 characters in about 2 minutes); it writes the key folder Tor reads.
 - **Start and end patterns:** the beginning, the end or both, with `_` wildcards
   anywhere. Ends include the checksum characters, so you get real address ends.
   Monero too: its end is searched with a view key of its own, so start + end
@@ -80,6 +82,7 @@ Please do feel free to share the speeds on your GPU :)
 | `algo` | Algorand | `MOON`, `MOON.CAFE` | 25-word mnemonic |
 | `egld` | MultiversX `erd1…` | `cafe`, `.cafe` | PEM file (web wallet) |
 | `atom` | Cosmos `cosmos1…`; other Cosmos chains with `-hrp osmo` etc. | `cafe`, `.cafe` | private key (Keplr) |
+| `onion` | Tor v3 onion service `….onion` | `cafe` (prefixes) | key folder for Tor (`hs_ed25519_secret_key`) |
 
 USDT / USDC live at the address of their chain: ERC-20 / BEP-20 → `eth`,
 TRC-20 → `trx`, SPL → `sol`, and so on.
@@ -129,9 +132,9 @@ Ubuntu 24.04, Debian 13 or later; on older systems, build it):
 ## How it stays safe
 
 - The secret is created on your machine, from the operating system's
-  cryptographic random generator, and never leaves it. For the secp256k1 coins
-  and Monero the GPU only ever sees a public key and searches offsets from it
-  (the split-key scheme); the program adds the offset to the secret itself.
+  cryptographic random generator, and never leaves it. For the secp256k1 coins,
+  Monero and Tor onions the GPU only ever sees a public key and searches offsets
+  from it (the split-key scheme); the program adds the offset to the secret itself.
 - Every result is re-derived before it's printed by a separate, deliberately
   plain check module (`Source/src/verify/`) that shares no code with the
   search; a mismatch is reported loudly and not counted.
@@ -150,6 +153,7 @@ printed, in any of the formats it prints:
 python verify.py btc <WIF or hex> -address 1Moon...
 python verify.py algo "the 25 words"
 python verify.py egld wallet.pem
+python verify.py onion cafe...onion        (the key folder VanityPlate wrote)
 ```
 
 With `-address` it says MATCH or NO MATCH.
@@ -161,7 +165,8 @@ To keep the secret on another machine: `vanityplate -coin btc -matching 1Moon
 `python verify.py combine btc <your secret> <offset> <n>`, run where the secret
 is, gives the vanity address's private key. For the secp256k1 coins and Monero
 (its public spend key, also with end patterns); the seed coins (Solana, Stellar, Algorand, MultiversX)
-hash the secret itself, so they can't.
+hash the secret itself, so they can't, and onion services can't either (Tor needs the whole secret key on
+the server).
 
 ## Monero end patterns
 
@@ -173,6 +178,21 @@ wallet's "restore from keys" (address + spend key + view key; Monero GUI, CLI,
 Feather and others). There is no 25-word seed for such an address: a seed would
 fix the view key. Works with `-pubkey` too (the view key is made here; a view
 key shows incoming funds but can't spend them).
+
+## Tor onion services
+
+`vanityplate -coin onion -matching cafe` finds a v3 address starting with
+`cafe` and writes its key folder (`cafe….onion`) in the current directory:
+`hs_ed25519_secret_key`, `hs_ed25519_public_key` and `hostname`, the files Tor
+reads. Copy them into your onion service's `HiddenServiceDir` (Tor needs only
+`hs_ed25519_secret_key`; keep it secret, owner-readable only) and restart Tor.
+
+The first 51 characters of an onion address are the public key itself, so
+prefixes need no hashing at all: ~10 Gkey/s on an RTX 5080, about 2 minutes for
+8 characters, an hour for 9. Prefixes only (up to 34 characters, `a-z` and
+`2-7`, `_` = any): the last characters are a checksum, and an address always
+ends in `d`. A recognizable prefix isn't proof of identity: people should still
+check the whole address.
 
 ## Building
 

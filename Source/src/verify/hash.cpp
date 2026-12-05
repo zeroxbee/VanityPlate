@@ -237,10 +237,12 @@ static void keccakF(uint64_t A[25]) {
     }
 }
 
-Bytes keccak256(const uint8_t* data, size_t len) {
+// Keccak-256 (Ethereum, Monero) pads with 0x01, FIPS 202 SHA3-256 (Tor's onion
+// checksum) with 0x06: otherwise the same sponge.
+static Bytes keccakSponge256(const uint8_t* data, size_t len, uint8_t pad) {
     const size_t rate = 136;
     Bytes msg(data, data + len);
-    msg.push_back(0x01);
+    msg.push_back(pad);
     while (msg.size() % rate != 0) msg.push_back(0);
     msg.back() |= 0x80;
     uint64_t A[25] = {};
@@ -256,5 +258,8 @@ Bytes keccak256(const uint8_t* data, size_t len) {
     for (int i = 0; i < 32; ++i) out[i] = (uint8_t)(A[i / 8] >> (8 * (i % 8)));
     return out;
 }
+
+Bytes keccak256(const uint8_t* data, size_t len) { return keccakSponge256(data, len, 0x01); }
+Bytes sha3_256(const uint8_t* data, size_t len)  { return keccakSponge256(data, len, 0x06); }
 
 } // namespace check

@@ -32,14 +32,15 @@ void setActiveDispatcher(Dispatcher* d) {
 
 static void printUsage(const char* name) {
     std::cout << "VanityPlate " << VANITY_VERSION << std::endl;
-    std::cout << "Usage: " << name << " --coin btc|bc1q|eth|trx|ltc|doge|xmr|sol|xlm|algo|egld|atom [options]" << std::endl;
+    std::cout << "Usage: " << name << " --coin btc|bc1q|eth|trx|ltc|doge|xmr|sol|xlm|algo|egld|atom|onion [options]" << std::endl;
     std::cout << "      --coin <name>        Coin / address type (required): btc (legacy 1...), bc1q (SegWit)," << std::endl;
     std::cout << "                           eth (also every EVM chain: BNB, Polygon, Arbitrum, Base, ...)," << std::endl;
     std::cout << "                           trx (Tron T...), ltc (Litecoin L...), doge (Dogecoin D...)," << std::endl;
     std::cout << "                           xmr (Monero 4..., ed25519; -z = the seed's affine x || y)," << std::endl;
     std::cout << "                           sol (Solana), xlm (Stellar G...), algo (Algorand), egld (MultiversX erd1...):" << std::endl;
     std::cout << "                           ed25519 seeds; -z = a 64-hex master secret;" << std::endl;
-    std::cout << "                           atom (Cosmos cosmos1..., other chains with --hrp)" << std::endl;
+    std::cout << "                           atom (Cosmos cosmos1..., other chains with --hrp)," << std::endl;
+    std::cout << "                           onion (Tor v3, ed25519; -z = a0*B affine x || y, key a0 + 8 * offset)" << std::endl;
     std::cout << "      --hrp <prefix>       ATOM: the chain's address prefix (default cosmos; osmo, juno, ...)" << std::endl;
     std::cout << "  -z, --publicKey <hex>    128-char hex public key (required)" << std::endl;
     std::cout << "  --xmrspend <hex>         Monero end patterns: the public spend key (64 hex); -z = the view point" << std::endl;
@@ -205,12 +206,12 @@ static int engineMain(int argc, char* argv[]) {
 
     // Validate
     for (auto& ch : coinName) ch = (char)tolower((unsigned char)ch);
-    static const char* kCoins[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom" };
+    static const char* kCoins[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion" };
     int coinIdx = -1;
-    for (int c = 0; c < 12; ++c) if (coinName == kCoins[c]) coinIdx = c;
+    for (int c = 0; c < 13; ++c) if (coinName == kCoins[c]) coinIdx = c;
     if (coinIdx < 0) {
-        std::cerr << (coinName.empty() ? std::string("Error: --coin is required (btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom)")
-                                       : "Error: unknown coin '" + coinName + "' (use btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld or atom)") << std::endl;
+        std::cerr << (coinName.empty() ? std::string("Error: --coin is required (btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion)")
+                                       : "Error: unknown coin '" + coinName + "' (use btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom or onion)") << std::endl;
         printUsage(argv[0]);
         return 1;
     }

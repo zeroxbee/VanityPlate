@@ -49,4 +49,16 @@ std::vector<std::string> xmrKeyLines(const U256& spend, const U256& view);
 std::string seedAddress(Coin coin, const Bytes& seed32);
 std::vector<std::string> seedKeyLines(Coin coin, const Bytes& seed32);
 
+// Tor v3 onion services. The secret is Tor's expanded key: a clamped scalar a
+// (low 3 bits clear, bit 254 set, bit 255 clear; not reduced mod l) and a
+// 32-byte prefix used for signing. Address (56 chars, without ".onion"):
+// base32(A | SHA3-256(".onion checksum" | A | 0x03)[:2] | 0x03), lowercase.
+bool  onionScalarValid(const U256& a);
+Bytes onionPublicKey(const U256& a);                       // A = a*B, encoded (32 bytes)
+std::string onionAddressOfPub(const Bytes& pub32);
+// The files Tor reads from the HiddenServiceDir: 32-byte header + the 64-byte
+// expanded key (a little-endian | prefix), and 32-byte header + A.
+Bytes onionSecretKeyFile(const U256& a, const Bytes& prefix32);
+Bytes onionPublicKeyFile(const Bytes& pub32);
+
 } // namespace check

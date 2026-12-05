@@ -366,6 +366,33 @@ static Mode bitsMatching(Coin coin, const std::string& typed) {
     return m;
 }
 
+// ---------------------------------------------------------------- ONION
+// Tor v3 onion address: 56 base32 chars (a-z, 2-7) + ".onion". The first 51
+// chars are the public key's y alone (kernels_onion.cu), so prefixes need no
+// hash; the search scores up to the first 34 (data1 = 1 if fixed, data2 = the
+// 5-bit value). The last chars carry the checksum and the version ('d').
+static Mode onionMatching(const std::string& typed) {
+    std::string p = padded(typed, 56, "Onion", 0);
+    for (auto& c : p) c = (char)tolower((unsigned char)c);
+    Mode m;
+    m.name = "matching";
+    std::fill(m.data1, m.data1 + VANITY_MAX_PATTERN, uint8_t(0));
+    std::fill(m.data2, m.data2 + VANITY_MAX_PATTERN, uint8_t(0));
+    m.size = 34;
+    for (size_t i = 0; i < 56; ++i) {
+        const char c = p[i];
+        if (c == WILD) continue;
+        if (i >= 34) throw std::runtime_error("onion: up to the first 34 characters can be fixed (a prefix search)");
+        int v = -1;
+        for (int k = 0; k < 32; ++k) if (B32_CHARS[k] == (char)toupper((unsigned char)c)) v = k;
+        if (v < 0)
+            throw std::runtime_error(std::string("Invalid char in pattern: '") + c + "'. Valid: a-z and 2-7 (no 0, 1, 8, 9).");
+        m.data1[i] = 1; m.data2[i] = (uint8_t)v;
+    }
+    m.minScore = 0;
+    return m;
+}
+
 // ---------------------------------------------------------------- all coins
 // Some tools use 'X' as the wildcard; here a run of X's means literal X's (or
 // is invalid), which is almost never what such a pattern meant.
@@ -381,6 +408,7 @@ bool Mode::looksLikeOldWildcards(const std::string& pattern) {
 Mode Mode::matching(Coin coin, const std::string& pattern, const std::string& hrp) {
     if (coin == Coin::ATOM) return atomMatching(pattern, hrp);
     if (coin == Coin::XMR) return xmrMatching(pattern);
+    if (coin == Coin::ONION) return onionMatching(pattern);
     if (coin == Coin::SOL) return solMatching(pattern);
     if (isBitsEd(coin)) return bitsMatching(coin, pattern);
     if (coin == Coin::BTC) return btcMatching(pattern);
@@ -394,7 +422,7 @@ Mode Mode::benchmark(Coin coin) {
     m.name = "benchmark";
     std::fill(m.data1, m.data1 + VANITY_MAX_PATTERN, uint8_t(0));
     std::fill(m.data2, m.data2 + VANITY_MAX_PATTERN, uint8_t(0));
-    m.size = (coin == Coin::BTC || isB58v(coin)) ? 34 : (coin == Coin::BC1Q || coin == Coin::ATOM) ? 32 : (coin == Coin::XMR) ? 11
+    m.size = (coin == Coin::BTC || isB58v(coin)) ? 34 : (coin == Coin::BC1Q || coin == Coin::ATOM) ? 32 : (coin == Coin::XMR) ? 11 : (coin == Coin::ONION) ? 34
            : (coin == Coin::XLM) ? 27 : (coin == Coin::ALGO || coin == Coin::EGLD) ? 25 : 20;   // ETH and SOL: 20
     m.minScore = 0;
     return m;

@@ -46,7 +46,7 @@ under the MIT License, for Algorand's 25-word mnemonics.
 
 ## profanity2 (credit, no code)
 
-VanityPlate (first called VanitySwap) began as a CUDA take on profanity2 (https://github.com/1inch/profanity2,
+VanityPlate began as a CUDA take on profanity2 (https://github.com/1inch/profanity2,
 MIT, Copyright (c) 2022 1inch Network and Johan Gustafsson for the original
 profanity). Its design ideas are what the secp256k1 search is built on: the
 split-key scheme (the user keeps the secret, the GPU searches offsets against a
