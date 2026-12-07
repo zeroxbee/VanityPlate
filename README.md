@@ -227,6 +227,12 @@ Built by zeroxbee together with Claude (Anthropic). Inspired by profanity2's
 split-key design; secp256k1 field arithmetic and hash160 from
 UltrafastSecp256k1. Details and licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+And it went both ways: our register-only CUDA hash160 went back upstream.
+UltrafastSecp256k1 [merged it](https://github.com/shrec/UltrafastSecp256k1/commit/d86d3bbf16eb5c2b084cb76df4056334c268d1de)
+(3.4x faster per 33-byte hash in their benchmark), ported it to OpenCL and
+Metal, and lists VanityPlate among its
+[adopters](https://github.com/shrec/UltrafastSecp256k1/blob/main/docs/ADOPTERS.md).
+
 ## License
 
 Copyright (C) 2026 zeroxbee. VanityPlate is free software: you can redistribute it
