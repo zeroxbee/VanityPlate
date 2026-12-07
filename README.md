@@ -140,7 +140,7 @@ Ubuntu 24.04, Debian 13 or later; on older systems, build it):
   plain check module (`Source/src/verify/`) that shares no code with the
   search; a mismatch is reported loudly and not counted.
 - Found keys are private keys. `-logfile` writes them in plain text: keep that
-  file safe (the repo ignores `*.txt` and `*.pem`).
+  file safe (the repo ignores `*.txt`, `*.pem` and onion key folders).
 - Import a key into its wallet and check the address before you send real
   funds to it.
 

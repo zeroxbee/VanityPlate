@@ -15,3 +15,6 @@ __pycache__/
 # never commit them.
 *.txt
 *.pem
+# Tor onion key folders (-coin onion writes <address>.onion/) hold the secret key too
+*.onion/
+hs_ed25519_secret_key
