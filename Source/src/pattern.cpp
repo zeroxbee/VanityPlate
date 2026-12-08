@@ -48,6 +48,7 @@ static const char* coinName(Coin coin) {
         case Coin::BC1Q: return "Bitcoin SegWit (bc1q, P2WPKH)";
         case Coin::ATOM: return "Cosmos (ATOM)";
         case Coin::ONION: return "Tor onion service (v3 .onion)";
+        case Coin::NPUB: return "Nostr public key (npub)";
     }
     return "?";
 }
@@ -63,6 +64,7 @@ int fullLength(Coin coin, const std::string& hrp) {
         case Coin::BC1Q: return 42;
         case Coin::ATOM: return (int)hrp.size() + 1 + 38;
         case Coin::ONION: return 56;                              // 56 base32 chars (+ ".onion")
+        case Coin::NPUB: return 63;                               // npub1 + 52 data + 6 checksum chars
         default:         return 34;                               // BTC, TRX, LTC, DOGE
     }
 }
@@ -102,9 +104,9 @@ static std::string sortedB58(const std::string& set) {
 // --------------------------------------------------------------- clean-up
 static std::string expand(Coin coin, std::string p, const std::string& hrp) {
     if (coin == Coin::ETH && p.size() >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p = p.substr(2);
-    if (coin == Coin::BC1Q || coin == Coin::EGLD || coin == Coin::ATOM) {
+    if (coin == Coin::BC1Q || coin == Coin::EGLD || coin == Coin::ATOM || coin == Coin::NPUB) {
         p = lower(p);
-        const std::string lead = coin == Coin::BC1Q ? "bc1q" : coin == Coin::EGLD ? "erd1" : hrp + "1";
+        const std::string lead = coin == Coin::BC1Q ? "bc1q" : coin == Coin::EGLD ? "erd1" : coin == Coin::NPUB ? "npub1" : hrp + "1";
         if (p.compare(0, lead.size(), lead) != 0) p = lead + p;   // optional: '1' never occurs in bech32 data
     }
     if (coin == Coin::XLM || coin == Coin::ALGO) p = upper(p);
@@ -260,6 +262,13 @@ static void validate(Coin coin, const std::string& p, const std::string& hrp) {
                 if (i >= 34) fail("Onion: up to the first 34 characters can be fixed (a prefix search)");
             }
             break;
+        case Coin::NPUB:
+            if (p.compare(0, 5, "npub1") != 0) fail("npub patterns must start with npub1");
+            for (size_t i = 5; i < p.size(); ++i)
+                if (p[i] != WILD && !in(BECH32, p[i])) fail(std::string("Invalid bech32 character '") + p[i] + "' - valid: " + BECH32 + " " + bech32Msg);
+            if (p[56] != WILD && p[56] != 'q' && p[56] != 's')
+                fail("Character 57 of an npub can only be q or s (the key's last bit + 4 zero bits)");
+            break;
         case Coin::BC1Q:
             if (p.compare(0, 4, "bc1q") != 0) fail("bc1q patterns must start with bc1q");
             for (size_t i = 4; i < p.size(); ++i)
@@ -401,10 +410,11 @@ static double expectedKeys(Coin coin, const std::string& p, const std::string& h
         }
         snprintf(buf, sizeof buf, "~%.1f effective (case-insensitive)", std::log(expected) / std::log(58.0));
         fixedDisplay = buf;
-    } else if (coin == Coin::BC1Q || coin == Coin::ATOM) {
+    } else if (coin == Coin::BC1Q || coin == Coin::ATOM || coin == Coin::NPUB) {
         int fixed = 0;
-        for (size_t i = coin == Coin::BC1Q ? 4 : hrp.size() + 1; i < p.size(); ++i) if (p[i] != WILD) ++fixed;
+        for (size_t i = coin == Coin::BC1Q ? 4 : coin == Coin::NPUB ? 5 : hrp.size() + 1; i < p.size(); ++i) if (p[i] != WILD) ++fixed;
         expected = std::pow(32.0, fixed);
+        if (coin == Coin::NPUB && p[56] != WILD) expected /= 16.0;   // char 57 has 2 possible values, not 32
         fixedDisplay = std::to_string(fixed);
     } else if (coin == Coin::XLM || coin == Coin::ALGO || coin == Coin::EGLD) {
         const std::string body = coin == Coin::EGLD ? p.substr(4) : p;

@@ -34,8 +34,10 @@
 //   ed25519 public key in base32 / bech32 (kernels_sol.cu, seed_step<W, true>),
 //   ATOM = Cosmos (cosmos1..., or another chain's prefix): bech32 of BTC's
 //   hash160 = bc1q's data part, so it runs the bc1q kernel (kernelCoin),
-//   ONION = Tor v3 onion service address (base32 of the ed25519 key; kernels_onion.cu).
-enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM, ONION };
+//   ONION = Tor v3 onion service address (base32 of the ed25519 key; kernels_onion.cu),
+//   NPUB = Nostr public key (npub1..., bech32 of the secp256k1 x coordinate, no
+//   hash; coin_npub.cuh).
+enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM, ONION, NPUB };
 
 inline const char* coinLabel(Coin c) {
     switch (c) {
@@ -51,6 +53,7 @@ inline const char* coinLabel(Coin c) {
         case Coin::ALGO: return "ALGO";
         case Coin::EGLD: return "EGLD";
         case Coin::ONION: return "ONION";
+        case Coin::NPUB: return "NPUB";
         default:         return "ATOM";
     }
 }
@@ -77,7 +80,7 @@ inline Coin kernelCoin(Coin c) { return c == Coin::ATOM ? Coin::BC1Q : c; }
 //   variant 1: phi(P)       -> priv = k * lambda       (phi(P) = (beta*x, y))
 //   variant 2: phi^2(P)     -> priv = k * lambda^2     (phi^2(P) = (beta^2*x, y))
 //   variant 3..5: negations of 0..2, i.e. (x, -y)  -> priv = n - (priv of 0..2)
-// (all mod n). The engine mode prints it as "Phi: <variant>".
+// (all mod n). NPUB uses 0..2 only (a negation has the same x, the same npub). The engine mode prints it as "Phi: <variant>".
 // ============================================================================
 struct Result {
     uint32_t found;

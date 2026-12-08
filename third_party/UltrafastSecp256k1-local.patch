@@ -638,3 +638,29 @@ index 714c28cb..82800d94 100644
      ripemd160_32(sha, out);
  }
  
+diff --git a/cuda/include/secp256k1.cuh b/cuda/include/secp256k1.cuh
+index 91d583d..e8ea188 100644
+--- a/cuda/include/secp256k1.cuh
++++ b/cuda/include/secp256k1.cuh
+@@ -1320,7 +1320,9 @@ __device__ inline void jacobian_add_mixed(const JacobianPoint* p, const AffinePo
+ // Field Multiplication with Reduction
+ // Uses smart hybrid: proven 32-bit mul + proven 64-bit reduce
+ __device__ __forceinline__ void field_mul(const FieldElement* a, const FieldElement* b, FieldElement* r) {
+-#if SECP256K1_CUDA_USE_MONTGOMERY
++#if defined(VANITY_FIELD_PTX) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200   // VanityPlate: Source/src/field_ptx.cuh
++    vanity_field_mul(a->limbs, b->limbs, r->limbs);
++#elif SECP256K1_CUDA_USE_MONTGOMERY
+     field_mul_mont(a, b, r);
+ #elif SECP256K1_CUDA_USE_HYBRID_MUL
+     // Use proven hybrid: 32-bit PTX mul + standard 64-bit reduction
+@@ -1334,7 +1336,9 @@ __device__ __forceinline__ void field_mul(const FieldElement* a, const FieldElem
+ 
+ // Field Squaring - uses proven hybrid
+ __device__ __forceinline__ void field_sqr(const FieldElement* a, FieldElement* r) {
+-#if SECP256K1_CUDA_USE_MONTGOMERY
++#if defined(VANITY_FIELD_PTX) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200   // VanityPlate: Source/src/field_ptx.cuh
++    vanity_field_sqr(a->limbs, r->limbs);
++#elif SECP256K1_CUDA_USE_MONTGOMERY
+     field_sqr_mont(a, r);
+ #elif SECP256K1_CUDA_USE_HYBRID_MUL
+     // Use proven hybrid: 32-bit PTX sqr + standard 64-bit reduction

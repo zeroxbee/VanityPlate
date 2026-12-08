@@ -11,8 +11,13 @@
 
 #include "kernels.h"
 #include "types.h"
+#include <type_traits>
 
-// Ultrafast's field arithmetic (4x64-bit, PTX intrinsics)
+// Ultrafast's field arithmetic (4x64-bit, PTX intrinsics). On sm_120 and newer
+// its field_mul / field_sqr run our PTX versions (field_ptx.cuh, through a
+// hook in third_party: see third_party/README.md).
+#define VANITY_FIELD_PTX
+#include "field_ptx.cuh"
 #include "secp256k1.cuh"
 // SHA256 + RIPEMD160 for Bitcoin hash160
 #include "hash160.cuh"
@@ -93,6 +98,12 @@ struct NoStepHooks {
 #include "coin_bc1q.cuh"
 #include "coin_eth.cuh"
 #include "coin_b58v.cuh"
+#include "coin_npub.cuh"
+
+// Does the coin read y? Yes unless it says kNeedsY = false (npub scores x only:
+// the walk then skips y for every point but the center).
+template <class C, class = void> struct CoinNeedsY : std::true_type {};
+template <class C> struct CoinNeedsY<C, std::void_t<decltype(C::kNeedsY)>> : std::integral_constant<bool, C::kNeedsY> {};
 
 // ============================================================================
 // Host-callable: upload constants to __constant__ memory
@@ -144,6 +155,18 @@ void uploadBech32Checksum(uint32_t init, uint32_t target, uint32_t mask, uint32_
     cudaMemcpyToSymbol(d_gateLo, lo, sizeof(lo));
     cudaMemcpyToSymbol(d_gateHi, &hi, sizeof(hi));
     cudaMemcpyToSymbol(d_gateCount, &dataFixed, sizeof(dataFixed));
+}
+
+// Nostr npub (coin_npub.cuh): x's mask / value (4 limbs each, little-endian),
+// the bech32 checksum data (polymod state after "npub", target, mask) and the
+// score of a match (the fixed chars).
+void uploadNpubPattern(const uint64_t mask[4], const uint64_t value[4],
+                       uint32_t chkInit, uint32_t chkTarget, uint32_t chkMask, uint32_t target) {
+    const uint64_t lo[6] = { mask[0], mask[1], mask[2], mask[3], chkInit, chkTarget };
+    const uint64_t hi[5] = { value[0], value[1], value[2], value[3], chkMask };
+    cudaMemcpyToSymbol(d_gateLo, lo, sizeof(lo));
+    cudaMemcpyToSymbol(d_gateHi, hi, sizeof(hi));
+    cudaMemcpyToSymbol(d_gateCount, &target, sizeof(target));
 }
 
 void uploadB58Version(uint8_t version) {
@@ -397,8 +420,12 @@ __device__ __forceinline__ void vanity_step_body(
                 field_sub(&x3, &d_iGx[i - 1], &x3);
                 if (sgn == 0) field_sub(&cx, &x3, &t);
                 else          field_sub(&x3, &cx, &t);
-                field_mul(&lam, &t, &y3);
-                field_sub(&y3, &cy, &y3);
+                if (CoinNeedsY<Coin>::value) {
+                    field_mul(&lam, &t, &y3);
+                    field_sub(&y3, &cy, &y3);
+                } else {
+                    y3 = cy;                     // not read: npub scores x only
+                }
                 Coin::hash_and_score(x3, y3, sgn == 0 ? base + i : base - i, id, result);
             }
         }
@@ -489,6 +516,21 @@ __global__ __launch_bounds__(512, 1) void vanity_step_b58v_cs(
     vanity_step_body<B58vH160CsCoin>(centers, result, count, steps, stepBase);
 }
 
+// Nostr npub (coin_npub.cuh): no hash, x only; same bounds as BTC (112 registers
+// on sm_120, no spills; 80- or 64-register caps for more warps measured 1-5% slower).
+__global__ __launch_bounds__(512, 1) void vanity_step_npub(
+    uint64_t* __restrict__ centers, Result* __restrict__ result,
+    uint32_t count, uint32_t steps, uint64_t stepBase)
+{
+    vanity_step_body<NpubCoin>(centers, result, count, steps, stepBase);
+}
+__global__ __launch_bounds__(512, 1) void vanity_step_npub_cs(
+    uint64_t* __restrict__ centers, Result* __restrict__ result,
+    uint32_t count, uint32_t steps, uint64_t stepBase)
+{
+    vanity_step_body<NpubChecksumCoin>(centers, result, count, steps, stepBase);
+}
+
 // Tron (keccak + versioned Base58): no cap, like ETH.
 __global__ void vanity_step_trx(
     uint64_t* __restrict__ centers, Result* __restrict__ result,
@@ -572,6 +614,9 @@ void launchStep(
     } else if (coin == Coin::TRX) {
         if (btcChecksum) vanity_step_trx_cs<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
         else             vanity_step_trx<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
+    } else if (coin == Coin::NPUB) {
+        if (btcChecksum) vanity_step_npub_cs<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
+        else             vanity_step_npub<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
     } else if (coin == Coin::BTC && btcChecksum)
         vanity_step_btc_cs<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
     else if (coin == Coin::BTC)
@@ -587,6 +632,7 @@ void launchStep(
 static const void* stepKernel(Coin coin, bool btcChecksum)
 {
     if (coin == Coin::ETH) return (const void*)vanity_step_eth;
+    if (coin == Coin::NPUB) return btcChecksum ? (const void*)vanity_step_npub_cs : (const void*)vanity_step_npub;
     if (coin == Coin::BC1Q) return btcChecksum ? (const void*)vanity_step_bc1q_cs : (const void*)vanity_step_bc1q;
     if (coin == Coin::LTC || coin == Coin::DOGE)
         return btcChecksum ? (const void*)vanity_step_b58v_cs : (const void*)vanity_step_b58v;

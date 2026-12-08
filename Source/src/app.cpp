@@ -54,21 +54,23 @@ struct Options {
 
 void usage() {
     std::cout <<
-        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 12 address types and Tor onion services\n"
+        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 12 address types, Tor onion services and Nostr keys\n"
         "\n"
         "usage: vanityplate -coin <coin> -matching <pattern> [options]\n"
         "\n"
         "  -coin <coin>       btc (legacy 1...), bc1q (SegWit), eth (also every EVM chain), trx (Tron),\n"
         "                     ltc (Litecoin), doge (Dogecoin), atom (Cosmos; -hrp for other chains),\n"
         "                     xmr (Monero), sol (Solana), xlm (Stellar), algo (Algorand), egld (MultiversX),\n"
-        "                     onion (Tor v3 onion service: writes the key folder Tor reads)\n"
+        "                     onion (Tor v3 onion service: writes the key folder Tor reads),\n"
+        "                     npub (Nostr public key, npub1...)\n"
         "  -matching <pat>    _ = any character (X is a normal character); short patterns are padded\n"
         "                     with _; one . = the rest is the address end: .dead, 1Moon.dead\n"
         "                     Up to: 40 hex chars (ETH, 0x optional), 34 Base58 chars (BTC, TRX, LTC,\n"
         "                     DOGE), 42 bech32 chars (bc1q; bc1q is optional), <hrp>1 + 38 (ATOM),\n"
         "                     XMR: the first 11 and the last 18 (4AMoon, .cafe, 4AMoon.cafe; an end\n"
         "                     searches a separate view key), 20 before the . and 10 after (SOL),\n"
-        "                     56 (XLM: G, A-D, ...), 58 (ALGO), erd1 + 58 (EGLD; erd1 is optional)\n"
+        "                     56 (XLM: G, A-D, ...), 58 (ALGO), erd1 + 58 (EGLD; erd1 is optional),\n"
+        "                     npub1 + 58 (npub; npub1 is optional)\n"
         "  -hrp <prefix>      atom: the chain's address prefix (default cosmos; osmo, juno, stars,\n"
         "                     akash, celestia, ...). Not for chains with Ethereum-style keys.\n"
         "  -count <n>         number of matches to find (default 1)\n"
@@ -95,6 +97,7 @@ void usage() {
         "  vanityplate -coin sol -matching Moon.moon      (starts Moon, ends moon)\n"
         "  vanityplate -coin algo -matching MOON.CAFE\n"
         "  vanityplate -coin onion -matching cafe         (cafe....onion)\n"
+        "  vanityplate -coin npub -matching cafe.cafe     (npub1cafe...cafe)\n"
         "  vanityplate -benchmark                        (every coin, ~5 minutes)\n"
         "Every option also works with two dashes (--coin). -z <public key> runs the bare search engine.\n"
         "Check any key it prints on your own: python verify.py <coin> <key>\n";
@@ -145,8 +148,8 @@ int parse(int argc, char* argv[], Options& o) {
 
 bool coinFromName(std::string s, Coin& c) {
     for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch);
-    static const char* names[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion" };
-    for (int i = 0; i < 13; ++i) if (s == names[i]) { c = (Coin)i; return true; }
+    static const char* names[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion", "npub" };
+    for (int i = 0; i < 14; ++i) if (s == names[i]) { c = (Coin)i; return true; }
     return false;
 }
 
@@ -165,6 +168,7 @@ const char* coinTitle(Coin c) {
         case Coin::ALGO: return "Algorand";
         case Coin::EGLD: return "MultiversX (EGLD)";
         case Coin::ONION: return "Tor onion service (v3 .onion)";
+        case Coin::NPUB: return "Nostr public key (npub)";
     }
     return "?";
 }
@@ -620,7 +624,7 @@ bool processHit(Run& r, Hit& h, int matchNo, std::vector<std::string>& block, bo
         for (int i = 31; i >= 24; --i) { seed[i] = (uint8_t)lo; lo >>= 8; }
         derived = check::seedAddress(coin, seed);
     }
-    if (!r.xmr && !r.onion && !pattern::matches(coin, r.pat.text, r.seedCoin ? derived : found.shown)) {
+    if (!r.xmr && !r.onion && coin != Coin::NPUB && !pattern::matches(coin, r.pat.text, r.seedCoin ? derived : found.shown)) {
         nearMiss = true;
         block = { "Near miss " + (r.seedCoin ? derived : found.shown) + " (the end chars differ), hopping..." };
         wipe(seed.data(), seed.size());
@@ -730,9 +734,11 @@ bool processHit(Run& r, Hit& h, int matchNo, std::vector<std::string>& block, bo
         // No secret here: check the public point the offset leads to instead.
         const check::secp::Point q = check::secp::combinePublic(h.key.pub, offset, found.variant);
         const std::string verified = check::secpAddressOfPub(coin, q, r.o.hrp);
-        ok = coin == Coin::ETH ? lowerStr(verified) == lowerStr(found.shown) : verified == found.shown;
+        ok = coin == Coin::ETH  ? lowerStr(verified) == lowerStr(found.shown)
+           : coin == Coin::NPUB ? verified.compare(0, found.shown.size(), found.shown) == 0 && pattern::matches(coin, r.pat.text, verified)
+           :                      verified == found.shown;
         block = { LINE, head, LINE,
-                  "Address          : " + found.shown,
+                  coin == Coin::NPUB ? "Address (start)  : " + found.shown + "..." : "Address          : " + found.shown,
                   "Offset           : " + offset.hex(),
                   "Verified address : " + verified + "  (from your public key + offset)",
                   verdict + (ok ? "OK" : "MISMATCH - something went wrong!"),
@@ -742,10 +748,12 @@ bool processHit(Run& r, Hit& h, int matchNo, std::vector<std::string>& block, bo
     } else {
         const U256 key = check::secp::combine(h.key.secret, offset, found.variant);
         const std::string verified = check::secpAddress(coin, key, r.o.hrp);
-        ok = (coin == Coin::ETH ? lowerStr(verified) == lowerStr(found.shown) : verified == found.shown)
+        ok = (coin == Coin::ETH  ? lowerStr(verified) == lowerStr(found.shown)
+            : coin == Coin::NPUB ? verified.compare(0, found.shown.size(), found.shown) == 0
+            :                      verified == found.shown)
              && pattern::matches(coin, r.pat.text, verified);
         block = { LINE, head, LINE,
-                  "Address          : " + found.shown,
+                  coin == Coin::NPUB ? "Address (start)  : " + found.shown + "..." : "Address          : " + found.shown,
                   "Final private key: " + key.hex(),
                   "Verified address : " + verified,
                   verdict + (ok ? "OK" : "MISMATCH - something went wrong!") };
@@ -805,6 +813,7 @@ const BenchCase BENCH[] = {
     { Coin::ALGO, "MOONCAFEMO",   ".MOONCAFEME" },
     { Coin::EGLD, "cafecafeca",   ".cafscafeca" },  // 7th from the end: q or s only
     { Coin::ONION, "cafecafeca",  nullptr },        // prefixes only
+    { Coin::NPUB, "cafecafeca",   ".cafscafeca" },  // 7th from the end: q or s only
 };
 
 // What the GPU searches from: a fresh random key, its secret wiped right away
@@ -930,7 +939,7 @@ int benchMain(Options& o) {
     Coin only{};
     if (!o.coin.empty()) {
         if (!coinFromName(o.coin, only)) {
-            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion)" << std::endl;
+            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
             return 1;
         }
     }
@@ -1008,7 +1017,7 @@ int appMain(int argc, char* argv[]) {
         return 1;
     }
     if (!coinFromName(o.coin, r.coin)) {
-        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion)" << std::endl;
+        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
         return 1;
     }
     const Coin coin = r.coin;

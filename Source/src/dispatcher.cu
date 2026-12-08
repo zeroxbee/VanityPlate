@@ -601,6 +601,9 @@ Dispatcher::Dispatcher(Coin coin, const Mode& mode, uint32_t steps,
     // bc1q / Cosmos: patterns fixing checksum chars (the address end) run the
     // bech32 checksum kernel (coin_bc1q.cuh).
     if ((m_coin == Coin::BC1Q || m_coin == Coin::ATOM) && m_mode.hasTail()) m_btcChecksum = true;
+    // npub: data chars 32..51 are tail 0..19 (plain bits of x), the checksum chars tail 20..25.
+    if (m_coin == Coin::NPUB)
+        for (int j = 20; j < 26; ++j) if (m_mode.tail1[j]) m_btcChecksum = true;
 
     // Allocate host result buffer
     m_hostResult.resize(VANITY_MAX_SCORE + 1);
@@ -891,6 +894,42 @@ void Dispatcher::allocateDevice() {
         return;
     }
 
+    if (m_coin == Coin::NPUB) {
+        // Nostr npub (coin_npub.cuh): the 52 data chars as a mask / value over x, exact
+        // matches only (see scoreFloor); the 6 checksum chars through the bech32 checksum.
+        uint64_t mask[4] = {}, value[4] = {};
+        auto put = [&](int i, uint32_t v) {              // data char i = bits [251 - 5i, 256 - 5i) of x
+            for (int b = 0; b < 5; ++b) {
+                const int bit = 251 - 5 * i + b;           // char 51: bit -4..0, only bit 0 is real
+                if (bit < 0) continue;
+                mask[bit >> 6] |= 1ull << (bit & 63);
+                if ((v >> b) & 1) value[bit >> 6] |= 1ull << (bit & 63);
+            }
+        };
+        int dataFixed = 0;
+        for (int i = 0; i < 32; ++i) if (m_mode.data1[i]) { put(i, m_mode.data2[i]); ++dataFixed; }
+        for (int i = 32; i < 52; ++i) if (m_mode.tail1[i - 32]) { put(i, m_mode.tail2[i - 32]); ++dataFixed; }
+        uint32_t chkTarget = 0, chkMask = 0;
+        for (int j = 0; j < 6; ++j)
+            if (m_mode.tail1[20 + j]) {
+                chkTarget |= (uint32_t)m_mode.tail2[20 + j] << (5 * (5 - j));
+                chkMask |= 31u << (5 * (5 - j));
+            }
+        std::vector<uint8_t> v;                          // polymod state after the hrp expansion of "npub"
+        for (char c : std::string("npub")) v.push_back((uint8_t)(c >> 5));
+        v.push_back(0);
+        for (char c : std::string("npub")) v.push_back((uint8_t)(c & 31));
+        const int target = m_mode.targetScore();
+        if (scoring && (target < 1 || target > VANITY_MAX_SCORE)) throw std::runtime_error("npub: the pattern fixes no character");
+        uploadScoreConfig(m_mode.data1, m_mode.data2, m_scoreMax, scoring, 0, 255, 0);   // d_scoreEnabled
+        uploadNpubPattern(mask, value, bech32_polymod(v), chkTarget, chkMask, (uint32_t)std::max(target, 0));
+        if (scoring && m_btcChecksum)
+            std::cout << "Pattern fixes checksum characters (the npub end): bech32 checksum per key"
+                      << (dataFixed ? " once the other characters match" : " (slower)") << std::endl;
+        cudaStreamCreate(&m_stream);
+        return;
+    }
+
     if (m_coin != Coin::BTC) {
         // ETH (nibble masks) and BC1Q / ATOM (5-bit fields) compare bits directly:
         // no Base58 filters, no gate.
@@ -1079,6 +1118,8 @@ void Dispatcher::dispatch(uint32_t steps) {
         m_totalHashes += (uint64_t)m_threads * steps * VANITY_SOL_BATCH;
     else if (m_coin == Coin::XMR || m_coin == Coin::ONION)
         m_totalHashes += (uint64_t)m_threads * steps * (2 * VANITY_ED_GROUP_HALF + 1);
+    else if (m_coin == Coin::NPUB)                       // 3 npubs per point (x, beta*x, beta^2*x)
+        m_totalHashes += (uint64_t)m_threads * steps * (2 * VANITY_GROUP_HALF + 1) * 3;
     else
         m_totalHashes += (uint64_t)m_threads * steps * (2 * VANITY_GROUP_HALF + 1) * 6;
 }
@@ -1177,6 +1218,15 @@ std::string Dispatcher::formatAddress(const uint8_t hash[20]) const {
     if (m_coin == Coin::BTC) return btc_base58check(hash);
     if (m_coin == Coin::BC1Q) return bech32_p2wpkh(hash);
     if (m_coin == Coin::ATOM) return bech32_hash160(m_mode.hrp, hash, -1);
+    if (m_coin == Coin::NPUB) {                          // x's top 20 bytes: the first 32 data chars
+        std::string out = "npub1";
+        uint32_t acc = 0; int bits = 0;
+        for (int i = 0; i < 20; ++i) {
+            acc = (acc << 8) | hash[i]; bits += 8;
+            while (bits >= 5) { out += BECH32_CHARSET[(acc >> (bits - 5)) & 31]; bits -= 5; }
+        }
+        return out;
+    }
     if (isB58v(m_coin)) return btc_base58check(hash, b58Version(m_coin));
     if (m_coin == Coin::SOL) return solPrefixChars(hash);
     if (isBitsEd(m_coin)) return bitsPrefixChars(m_coin, hash);
@@ -1228,7 +1278,7 @@ void Dispatcher::resultKey(const Result& r, uint64_t res[4]) const {
 // score without position 27, which turns the checksum pre-filter on from the
 // first key (coin_btc.cuh). Same position-0 rule as the kernels.
 uint8_t Dispatcher::scoreFloor() const {
-    if (m_xmrEnd || m_coin == Coin::ONION)                       // the kernel reports exact matches only
+    if (m_xmrEnd || m_coin == Coin::ONION || m_coin == Coin::NPUB)   // the kernel reports exact matches only
         return (uint8_t)std::max(0, m_mode.targetScore() - 1);
     if (!m_onFound || !m_btcChecksum || !(m_coin == Coin::BTC || isB58v(m_coin)) || m_mode.data1[27] == 0)
         return 0;
@@ -1246,7 +1296,7 @@ void Dispatcher::setXmrSpend(const uint8_t S[32]) {
 void Dispatcher::uploadScoreMax() {
     if (m_end) endUpdateScoreMax(m_scoreMax);
     else if (isSeedEd(m_coin)) solUpdateScoreMax(m_scoreMax);
-    else if (m_xmrEnd || m_coin == Coin::ONION) {}       // exact matches only: no score to upload
+    else if (m_xmrEnd || m_coin == Coin::ONION || m_coin == Coin::NPUB) {}   // exact matches only: no score to upload
     else if (m_coin == Coin::XMR) xmrUpdateScoreMax(m_scoreMax);
     else                     updateScoreMax(m_scoreMax);  // update GPU __constant__
 }
@@ -1275,7 +1325,7 @@ void Dispatcher::printResult(const Result& r, int score) {
               << "  Time: " << std::setw(5) << seconds
               << "s Score: " << std::setw(2) << score
               << " Private: 0x" << strPrivate
-              << " " << (m_xmrEnd ? "End" : m_coin == Coin::XMR || m_coin == Coin::ONION || isSeedEd(m_coin) ? "Prefix" : m_mode.transformName().c_str())
+              << " " << (m_xmrEnd ? "End" : m_coin == Coin::XMR || m_coin == Coin::ONION || m_coin == Coin::NPUB || isSeedEd(m_coin) ? "Prefix" : m_mode.transformName().c_str())
               << ": " << strAddress
               << " Phi: " << r.variant
               << std::endl;
@@ -1356,7 +1406,7 @@ void Dispatcher::prepare() {
     if (m_quit) return;
 
     // Start CPU workers if enabled
-    if (m_useCpu && (m_coin == Coin::XMR || m_coin == Coin::ONION || isSeedEd(m_coin))) {
+    if (m_useCpu && (m_coin == Coin::XMR || m_coin == Coin::ONION || m_coin == Coin::NPUB || isSeedEd(m_coin))) {
         std::cout << "Note: no CPU worker for " << coinLabel(m_coin) << " (the GPU is >100x faster); -c ignored" << std::endl;
         m_useCpu = false;
     }

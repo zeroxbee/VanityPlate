@@ -25,6 +25,8 @@ public:
     //        tail2 = its other case or 0)
     //   XLM / ALGO / EGLD: the address chars after the prefix window, to the end
     //        of the address (tail1 = 1 if fixed, tail2 = its 5-bit value)
+    //   NPUB: address chars 37..62 (data chars 32..51 + the 6 checksum chars),
+    //        1 if fixed / 5-bit value; any fixed checksum char runs vanity_step_npub_cs
     static constexpr int MAX_TAIL = 40;
     uint8_t tail1[MAX_TAIL] = {};
     uint8_t tail2[MAX_TAIL] = {};
@@ -46,6 +48,8 @@ public:
     //   XLM / ALGO / EGLD: the whole address (56 / 58 / erd1 + 58 chars)
     //   ATOM: up to <hrp>1 + 38 chars, like BC1Q (the last 6 = checksum, must be _)
     //   ONION: up to the first 34 of the 56 base32 chars (a-z, 2-7), no '.'
+    //   NPUB: up to npub1 + 58 chars (52 data chars + 6 checksum chars), like ATOM;
+    //         data chars 32..57 go to tail1/2
     static Mode matching(Coin coin, const std::string& pattern, const std::string& hrp = "cosmos");
 
     // A pattern with a run of 4+ X's: probably written for the old X wildcard.

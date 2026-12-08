@@ -223,6 +223,39 @@ static Mode atomMatching(const std::string& typed, const std::string& hrp) {
     return m;
 }
 
+// ---------------------------------------------------------------- NPUB
+// Nostr: npub1 + 52 data chars (the x-only public key, 5 bits each) + 6
+// checksum chars. Data chars 0..31 -> data1/2 (as bc1q), chars 32..57 ->
+// tail1/2 (1 if fixed, 5-bit value; tail 20..25 = the checksum). The npub1
+// lead is optional.
+static Mode npubMatching(const std::string& typed) {
+    std::string p = padded(withLead(typed, "npub1"), 63, "NPUB", 63);   // a . fill reaches the address end
+    for (auto& c : p) c = (char)tolower((unsigned char)c);
+    if (p.compare(0, 5, "npub1") != 0)
+        throw std::runtime_error("npub pattern must start with npub1");
+    Mode m;
+    m.name = "matching";
+    m.hrp = "npub";
+    std::fill(m.data1, m.data1 + VANITY_MAX_PATTERN, uint8_t(0));
+    std::fill(m.data2, m.data2 + VANITY_MAX_PATTERN, uint8_t(0));
+    m.size = 32;
+    m.tailSize = 26;
+    for (size_t i = 0; i < 58; ++i) {
+        const char c = p[5 + i];
+        if (c == WILD) continue;
+        const int v = bech32_index(c);
+        if (v < 0)
+            throw std::runtime_error(std::string("Invalid bech32 char in pattern: '") + c +
+                                     "'. Valid: qpzry9x8gf2tvdw0s3jn54khce6mua7l (no 1, b, i, o).");
+        if (i == 51 && (v & 15))
+            throw std::runtime_error("Character 57 of an npub can only be q or s (the key's last bit + 4 zero bits)");
+        if (i < 32) { m.data1[i] = 1; m.data2[i] = (uint8_t)v; }
+        else        { m.tail1[i - 32] = 1; m.tail2[i - 32] = (uint8_t)v; }
+    }
+    m.minScore = 0;
+    return m;
+}
+
 // ---------------------------------------------------------------- LTC / DOGE / TRX
 // Base58 like BTC (same parsing and case rules); position 0 is fixed by the
 // version byte (L / D / T) and must be that letter or a wildcard.
@@ -409,6 +442,7 @@ Mode Mode::matching(Coin coin, const std::string& pattern, const std::string& hr
     if (coin == Coin::ATOM) return atomMatching(pattern, hrp);
     if (coin == Coin::XMR) return xmrMatching(pattern);
     if (coin == Coin::ONION) return onionMatching(pattern);
+    if (coin == Coin::NPUB) return npubMatching(pattern);
     if (coin == Coin::SOL) return solMatching(pattern);
     if (isBitsEd(coin)) return bitsMatching(coin, pattern);
     if (coin == Coin::BTC) return btcMatching(pattern);

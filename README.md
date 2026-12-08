@@ -1,14 +1,16 @@
 # VanityPlate
 
-A quite fast CUDA vanity address generator for 12 coins and Tor onion services,
-with start and end patterns and wallet-importable keys. Personalized plates for
-your wallets.
+A quite fast CUDA vanity address generator for 12 coins, Tor onion services
+and Nostr keys, with start and end patterns and wallet-importable keys.
+Personalized plates for your wallets.
 
 - **12 coins in one:** Bitcoin (legacy and SegWit), Ethereum and every EVM
   chain, Tron, Litecoin, Dogecoin, Cosmos chains, Monero, Solana, Stellar,
   Algorand and MultiversX.
 - **Tor onion services:** v3 `.onion` addresses with your prefix, ~10 Gkey/s
   (8 characters in about 2 minutes); it writes the key folder Tor reads.
+- **Nostr keys:** `npub1…` public keys with your start and end, ~40 G npubs/s
+  (8 characters in about 30 seconds), with the `nsec` for your Nostr client.
 - **Start and end patterns:** the beginning, the end or both, with `_` wildcards
   anywhere. Ends include the checksum characters, so you get real address ends.
   Monero too: its end is searched with a view key of its own, so start + end
@@ -21,7 +23,7 @@ your wallets.
 - **Every match double-checked:** a separate, plain check module re-derives each
   found address before it's shown, and `verify.py` lets you check any key yourself.
 - **Wallet-ready output:** WIF, Electrum, Phantom/Solflare, Keplr, Algorand's
-  25 words, MultiversX PEM, Monero "restore from keys".
+  25 words, MultiversX PEM, Monero "restore from keys", Nostr `nsec`.
 - **Multi-GPU support:** every GPU at once (`-allgpus`) or the ones you pick
   (`-devices 0,2`); the CPU can help too (`-usecpu`).
 - **Windows and Linux:** native builds from the same source with the same GPU
@@ -55,12 +57,13 @@ XLM     535.8 Mkey/s     520.3 Mkey/s
 ALGO    535.4 Mkey/s     520.3 Mkey/s
 EGLD    535.6 Mkey/s     512.1 Mkey/s
 ONION   10.019 Gkey/s    (prefixes only)
+NPUB    38.256 Gkey/s    37.439 Gkey/s
 --------------------------------------------
 ```
 
 Shorter end patterns run slower but are found in seconds anyway: the Base58
 coins at about half speed up to 6 end characters (the checksum decides those),
-Monero at ~55% with 7 and ~2 Gkey/s up to 6.
+Monero at ~55% with 7 and ~2 Gkey/s up to 6, npub at ~14 Gkey/s up to 7.
 
 Your GPU's numbers: `vanityplate -benchmark` measures every coin, start and end
 patterns, and prints a table to share (10 s per test, about 5 minutes in all;
@@ -84,6 +87,7 @@ Please do feel free to share the speeds on your GPU :)
 | `egld` | MultiversX `erd1…` | `cafe`, `.cafe` | PEM file (web wallet) |
 | `atom` | Cosmos `cosmos1…`; other Cosmos chains with `-hrp osmo` etc. | `cafe`, `.cafe` | private key (Keplr) |
 | `onion` | Tor v3 onion service `….onion` | `cafe` (prefixes) | key folder for Tor (`hs_ed25519_secret_key`) |
+| `npub` | Nostr public key `npub1…` | `cafe`, `.cafe` | `nsec` (any Nostr client), hex |
 
 USDT / USDC live at the address of their chain: ERC-20 / BEP-20 → `eth`,
 TRC-20 → `trx`, SPL → `sol`, and so on.
@@ -96,7 +100,7 @@ TRC-20 → `trx`, SPL → `sol`, and so on.
   real ends, checksum characters included (Monero: the first 11 and the last 18
   characters, see below).
 - Base58 coins match letters in either case. Fixed leads (`bc1q`, `erd1`,
-  `cosmos1`) are optional.
+  `cosmos1`, `npub1`) are optional.
 
 vanityplate prints the odds before it starts and, a few seconds in, the
 expected time at your GPU's actual speed.
@@ -155,6 +159,7 @@ python verify.py btc <WIF or hex> -address 1Moon...
 python verify.py algo "the 25 words"
 python verify.py egld wallet.pem
 python verify.py onion cafe...onion        (the key folder VanityPlate wrote)
+python verify.py npub nsec1... -address npub1cafe...
 ```
 
 With `-address` it says MATCH or NO MATCH.
@@ -164,8 +169,8 @@ With `-address` it says MATCH or NO MATCH.
 To keep the secret on another machine: `vanityplate -coin btc -matching 1Moon
 -pubkey <your public key>` searches from your public key and prints an offset;
 `python verify.py combine btc <your secret> <offset> <n>`, run where the secret
-is, gives the vanity address's private key. For the secp256k1 coins and Monero
-(its public spend key, also with end patterns); the seed coins (Solana, Stellar, Algorand, MultiversX)
+is, gives the vanity address's private key. For the secp256k1 coins (Nostr
+keys too) and Monero (its public spend key, also with end patterns); the seed coins (Solana, Stellar, Algorand, MultiversX)
 hash the secret itself, so they can't, and onion services can't either (Tor needs the whole secret key on
 the server).
 
@@ -195,6 +200,20 @@ prefixes need no hashing at all: ~10 Gkey/s on an RTX 5080, about 2 minutes for
 ends in `d`. A recognizable prefix isn't proof of identity: people should still
 check the whole address.
 
+## Nostr keys
+
+`vanityplate -coin npub -matching cafe.cafe` finds a Nostr public key starting
+and ending with `cafe` (`npub1cafe…cafe`) and prints its `nsec`: import that
+into your Nostr client (Damus, Amethyst, Primal, a browser extension, …). Keep
+the `nsec` secret: it's your whole Nostr identity.
+
+An npub is the public key itself, so there's no hashing at all: ~40 G npubs/s
+on an RTX 5080, about 30 seconds for 8 characters after `npub1`, 15 minutes for
+9, 8 hours for 10. Characters `0-9 a-z` without `1 b i o`, `_` = any. The
+last 6 characters are a checksum and the 7th from the end can only be `q` or
+`s`, so an end pattern of up to 7 characters needs a checksum for every key
+(~14 G npubs/s, found in under a second). Longer ones run at full speed.
+
 ## Building
 
 One set of sources (`Source/src/`), one build script per system:
@@ -211,7 +230,9 @@ files they use (`third_party/`).
 
 `Source/src/precomp.cpp`, the table of multiples of G the GPU's start points are
 built from, is generated by `Source/tools/gen_precomp.py` (plain Python, no
-packages): run it and compare if you'd like to check the table.
+packages): run it and compare if you'd like to check the table. The same goes
+for `Source/src/field_ptx.cuh`, the secp256k1 field multiply used on RTX 50xx
+(sm_120), from `Source/tools/gen_field_ptx.py`.
 
 ## Status
 

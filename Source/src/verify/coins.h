@@ -17,7 +17,7 @@ namespace check {
 // Address of a secp256k1 private key: BTC, LTC, DOGE (legacy Base58Check of
 // hash160 of the compressed key), TRX (Base58Check of 0x41 || the Ethereum
 // address bytes), ETH (EIP-55), BC1Q (bech32 P2WPKH), ATOM (bech32 of hash160
-// with the chain prefix `hrp`).
+// with the chain prefix `hrp`), NPUB (Nostr: bech32 "npub" of the x-only key).
 std::string secpAddress(Coin coin, const U256& priv, const std::string& hrp = "cosmos");
 // The same from a public key (bring-your-own-public-key mode).
 namespace secp { struct Point; }

@@ -89,6 +89,9 @@ void uploadScoreConfig(const uint8_t data1[VANITY_MAX_PATTERN], const uint8_t da
 // (target / mask, first char in bits 29..25), and the number of fixed data chars.
 void uploadBech32Checksum(uint32_t init, uint32_t target, uint32_t mask, uint32_t dataFixed);
 void uploadPrefixGate(const uint64_t* lo, const uint64_t* hi, uint32_t count, uint8_t prefixLen);
+// Nostr npub pattern: x mask / value (little-endian limbs), bech32 checksum init / target / mask, the match score.
+void uploadNpubPattern(const uint64_t mask[4], const uint64_t value[4],
+                       uint32_t chkInit, uint32_t chkTarget, uint32_t chkMask, uint32_t target);
 
 // Version byte for LTC / DOGE / TRX (Base58Check, coin_b58v.cuh). Stored in
 // d_scoreData2[0], so call it AFTER uploadScoreConfig.

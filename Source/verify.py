@@ -10,6 +10,7 @@ anywhere: standard library only, all the math in this one file.
       Derive the address (and the other import formats) from a private key.
       <key>: btc / ltc / doge / bc1q: hex or WIF (p2wpkh:WIF too)
              eth / trx / atom: hex
+             npub: the nsec (nsec1...) or hex
              xmr: the secret spend key, as wallets show it (64 hex); for an end
                   pattern also -view <secret view key> (searched on its own)
              sol: the seed (64 hex), the Phantom private key, or the keypair JSON
@@ -22,7 +23,8 @@ anywhere: standard library only, all the math in this one file.
   python verify.py combine <coin> <your secret> <offset> [variant] [-hrp ...] [-address ...]
       Bring-your-own-public-key results (vanityplate -pubkey): your secret +
       the offset the search printed = the private key of the vanity address.
-      secp256k1 coins: secret in hex or WIF, the variant the search printed.
+      secp256k1 coins: secret in hex or WIF, the variant the search printed
+      (npub: hex or nsec).
       xmr: your secret spend key; prints the new spend key, view key, address
            (end patterns: -view <the view key the search printed>).
 
@@ -263,6 +265,20 @@ def bech32(hrp, data8, witness=None):
     return hrp + "1" + "".join(BECH32[v] for v in d5 + [(chk >> 5 * (5 - i)) & 31 for i in range(6)])
 
 
+def bech32_decode(s, hrp):             # -> the 8-bit data; checks the hrp and the checksum
+    s = s.strip().lower()
+    if not s.startswith(hrp + "1") or any(c not in BECH32 for c in s[len(hrp) + 1:]):
+        raise ValueError(f"not a {hrp}1... string")
+    d5 = [BECH32.index(c) for c in s[len(hrp) + 1:]]
+    if len(d5) < 7: raise ValueError(f"not a {hrp}1... string")
+    acc = bits = 0; out = bytearray()
+    for v in d5[:-6]:
+        acc, bits = (acc << 5) | v, bits + 5
+        while bits >= 8: bits -= 8; out.append((acc >> bits) & 255)
+    if bech32(hrp, bytes(out)) != s: raise ValueError(f"bad {hrp} checksum")
+    return bytes(out)
+
+
 def monero_b58(data):                   # 8-byte blocks -> 11 chars, a shorter last block -> fewer
     sizes, out = [0, 2, 3, 5, 6, 7, 9, 10, 11], ""
     for i in range(0, len(data), 8):
@@ -446,6 +462,7 @@ def secp_address(coin, k, hrp="cosmos"):
         if coin == "trx": return b58check(b"\x41" + h20)
         low = h20.hex(); hk = keccak256(low.encode()).hex()
         return "0x" + "".join(c.upper() if int(hk[i], 16) >= 8 else c for i, c in enumerate(low))
+    if coin == "npub": return bech32("npub", pt[0].to_bytes(32, "big"))   # NIP-19: the x-only key (BIP340)
     h = hash160(compressed(pt))
     if coin == "bc1q": return bech32("bc", h, witness=0)
     if coin == "atom": return bech32(hrp, h)
@@ -454,6 +471,8 @@ def secp_address(coin, k, hrp="cosmos"):
 
 def secp_lines(coin, k, hrp):
     lines = [("Address", secp_address(coin, k, hrp)), ("Private key", f"{k:064x}")]
+    if coin == "npub":
+        lines += [("nsec", bech32("nsec", k.to_bytes(32, "big"))), ("Public key", f"{ec_mul(k)[0]:064x}")]
     if coin in WIF_VERSION:
         w = b58check(bytes([WIF_VERSION[coin]]) + k.to_bytes(32, "big") + b"\x01")
         lines.append(("WIF", w))
@@ -523,6 +542,10 @@ def hex32(s, what="key"):
 
 def parse_secp(coin, key):
     if key.startswith("p2wpkh:"): key = key[7:]
+    if coin == "npub" and key.lower().startswith("nsec1"):
+        d = bech32_decode(key, "nsec")
+        if len(d) != 32: raise ValueError("an nsec holds 32 bytes")
+        key = d.hex()
     bare = key[2:] if key[:2] in ("0x", "0X") else key
     if len(bare) == 64 and all(c in "0123456789abcdefABCDEF" for c in bare):
         k = int.from_bytes(bytes.fromhex(bare), "big")
@@ -581,7 +604,7 @@ def main(argv):
         print(__doc__); return 2
     coin = args[0].lower()
     try:
-        if coin in ("btc", "bc1q", "eth", "trx", "ltc", "doge", "atom"):
+        if coin in ("btc", "bc1q", "eth", "trx", "ltc", "doge", "atom", "npub"):
             k = parse_secp(coin, args[1])
             if combine:
                 if len(args) < 3: raise ValueError("combine needs <your secret> <offset> [variant]")

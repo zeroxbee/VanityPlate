@@ -44,6 +44,10 @@ std::string secpAddressOfPub(Coin coin, const secp::Point& pub, const std::strin
         }
         case Coin::ATOM:
             return bech32(hrp, to5bit(hash160(secp::compressed(pub))));
+        case Coin::NPUB: {                                     // NIP-19: bech32 of the x-only key (BIP340)
+            const Bytes c = secp::compressed(pub);
+            return bech32("npub", to5bit(Bytes(c.begin() + 1, c.end())));
+        }
         default: {                                             // BTC, LTC, DOGE
             const uint8_t version = coin == Coin::LTC ? 0x30 : coin == Coin::DOGE ? 0x1E : 0x00;
             Bytes payload = { version };
@@ -82,6 +86,14 @@ std::vector<std::string> secpKeyLines(Coin coin, const U256& priv, const std::st
         case Coin::TRX:
             lines.push_back("  (TronLink: Import wallet > private key)");
             break;
+        case Coin::NPUB: {
+            const Bytes c = secp::compressed(secp::pubkey(priv));
+            lines.push_back("nsec             : " + bech32("nsec", to5bit(key)));
+            lines.push_back("Private key (hex): " + priv.hex());
+            lines.push_back("Public key (hex) : " + toHex(Bytes(c.begin() + 1, c.end())));
+            lines.push_back("  (Nostr clients: log in with the nsec. Anyone with it can post as you: keep it secret.)");
+            break;
+        }
         case Coin::ATOM: {
             const secp::Point pub = secp::pubkey(priv);
             const Bytes h = hash160(secp::compressed(pub));

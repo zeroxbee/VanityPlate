@@ -40,7 +40,8 @@ static void printUsage(const char* name) {
     std::cout << "                           sol (Solana), xlm (Stellar G...), algo (Algorand), egld (MultiversX erd1...):" << std::endl;
     std::cout << "                           ed25519 seeds; -z = a 64-hex master secret;" << std::endl;
     std::cout << "                           atom (Cosmos cosmos1..., other chains with --hrp)," << std::endl;
-    std::cout << "                           onion (Tor v3, ed25519; -z = a0*B affine x || y, key a0 + 8 * offset)" << std::endl;
+    std::cout << "                           onion (Tor v3, ed25519; -z = a0*B affine x || y, key a0 + 8 * offset)," << std::endl;
+    std::cout << "                           npub (Nostr npub1..., x-only secp256k1 key; Phi 0..2)" << std::endl;
     std::cout << "      --hrp <prefix>       ATOM: the chain's address prefix (default cosmos; osmo, juno, ...)" << std::endl;
     std::cout << "  -z, --publicKey <hex>    128-char hex public key (required)" << std::endl;
     std::cout << "  --xmrspend <hex>         Monero end patterns: the public spend key (64 hex); -z = the view point" << std::endl;
@@ -53,6 +54,7 @@ static void printUsage(const char* name) {
     std::cout << "                           BC1Q: up to 42 chars, bc1q + 32 data chars + 6 checksum chars (. = the real end);" << std::endl;
     std::cout << "                           the bc1q / erd1 lead is optional (dead = bc1qdead)" << std::endl;
     std::cout << "                           ATOM: like BC1Q, <hrp>1 + 32 data chars + 6 checksum chars" << std::endl;
+    std::cout << "                           NPUB: npub1 + 52 data chars + 6 checksum chars (npub1 optional)" << std::endl;
     std::cout << "                           XMR: up to the first 11 chars (4...); SOL: up to the first 20 chars" << std::endl;
     std::cout << "                           XLM: 56 (G + A-D + ...), ALGO: 58, EGLD: erd1 + 58 (all: . for the end)" << std::endl;
     std::cout << "  -0, --benchmark          Benchmark mode (no scoring)" << std::endl;
@@ -206,12 +208,12 @@ static int engineMain(int argc, char* argv[]) {
 
     // Validate
     for (auto& ch : coinName) ch = (char)tolower((unsigned char)ch);
-    static const char* kCoins[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion" };
+    static const char* kCoins[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion", "npub" };
     int coinIdx = -1;
-    for (int c = 0; c < 13; ++c) if (coinName == kCoins[c]) coinIdx = c;
+    for (int c = 0; c < 14; ++c) if (coinName == kCoins[c]) coinIdx = c;
     if (coinIdx < 0) {
-        std::cerr << (coinName.empty() ? std::string("Error: --coin is required (btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion)")
-                                       : "Error: unknown coin '" + coinName + "' (use btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom or onion)") << std::endl;
+        std::cerr << (coinName.empty() ? std::string("Error: --coin is required (btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion, npub)")
+                                       : "Error: unknown coin '" + coinName + "' (use btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion or npub)") << std::endl;
         printUsage(argv[0]);
         return 1;
     }
