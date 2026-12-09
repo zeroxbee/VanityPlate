@@ -38,26 +38,27 @@ Personalized plates for your wallets.
 ## Speed (on an RTX 5080)
 
 `vanityplate -benchmark` (one key = one private key whose address was checked;
-start: 8-12 fixed chars, end: 8-11), the same on Windows and Linux within 1%:
+start: 8-12 fixed chars, end: 8-11), measured on Linux; Windows reads up to 2%
+lower:
 
 ```
 --------------------------------------------
 Coin    Start            End
 --------------------------------------------
-BTC     7.171 Gkey/s     6.185 Gkey/s
-BC1Q    7.052 Gkey/s     7.042 Gkey/s
-ETH     3.049 Gkey/s     (as start)
-TRX     3.085 Gkey/s     2.728 Gkey/s
-LTC     7.183 Gkey/s     6.277 Gkey/s
-DOGE    7.173 Gkey/s     6.278 Gkey/s
-ATOM    7.047 Gkey/s     7.040 Gkey/s
-XMR     10.893 Gkey/s    9.702 Gkey/s
-SOL     574.3 Mkey/s     554.4 Mkey/s
-XLM     574.8 Mkey/s     559.4 Mkey/s
-ALGO    575.1 Mkey/s     559.2 Mkey/s
-EGLD    574.7 Mkey/s     559.1 Mkey/s
-ONION   10.859 Gkey/s    (prefixes only)
-NPUB    39.062 Gkey/s    38.421 Gkey/s
+BTC     7.257 Gkey/s     6.250 Gkey/s
+BC1Q    7.103 Gkey/s     7.082 Gkey/s
+ETH     3.071 Gkey/s     (as start)
+TRX     3.099 Gkey/s     2.729 Gkey/s
+LTC     7.229 Gkey/s     6.317 Gkey/s
+DOGE    7.227 Gkey/s     6.316 Gkey/s
+ATOM    7.098 Gkey/s     7.080 Gkey/s
+XMR     11.065 Gkey/s    9.822 Gkey/s
+SOL     580.8 Mkey/s     561.0 Mkey/s
+XLM     581.5 Mkey/s     565.8 Mkey/s
+ALGO    581.2 Mkey/s     565.8 Mkey/s
+EGLD    577.0 Mkey/s     562.9 Mkey/s
+ONION   10.964 Gkey/s    (prefixes only)
+NPUB    39.486 Gkey/s    38.863 Gkey/s
 --------------------------------------------
 ```
 
@@ -66,9 +67,9 @@ coins at about half speed up to 6 end characters (the checksum decides those),
 Monero at ~55% with 7 and ~2 Gkey/s up to 6, npub at ~14 Gkey/s up to 7.
 
 Your GPU's numbers: `vanityplate -benchmark` measures every coin, start and end
-patterns, and prints a table to share (10 s per test, about 5 minutes in all;
-`-coin btc` for one coin, `-seconds 30` for longer tests, `-allgpus` for every
-GPU at once). Its keys are random and thrown away.
+patterns, and prints a table to share (10 s per test after a 2 s warm-up, about
+6 minutes in all; `-coin btc` for one coin, `-seconds 30` for longer tests,
+`-allgpus` for every GPU at once). Its keys are random and thrown away.
 Please do feel free to share the speeds on your GPU :)
 
 ## Coins
