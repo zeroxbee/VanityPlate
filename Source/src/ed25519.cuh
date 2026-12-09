@@ -9,6 +9,7 @@
 // ============================================================================
 #pragma once
 #include <cstdint>
+#include "field_ptx.cuh"       // vanity_ed_mul / vanity_ed_sqr (used on sm_120+, see fe_mul below)
 
 namespace ed {
 
@@ -337,6 +338,11 @@ __device__ __forceinline__ void fe_sqr32(fe& r, const fe& a) {
 #ifdef ED_FE64
 __device__ __forceinline__ void fe_mul(fe& r, const fe& a, const fe& b) { fe_mul64(r, a, b); }
 __device__ __forceinline__ void fe_sqr(fe& r, const fe& a) { fe_mul64(r, a, a); }
+#elif !defined(ED_NO_PTX) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
+// sm_120+: field_ptx.cuh's version (same results bit for bit, products laid out so
+// ptxas fuses each into one wide multiply-add). -DED_NO_PTX for A/B runs.
+__device__ __forceinline__ void fe_mul(fe& r, const fe& a, const fe& b) { vanity_ed_mul(a.v, b.v, r.v); }
+__device__ __forceinline__ void fe_sqr(fe& r, const fe& a) { vanity_ed_sqr(a.v, r.v); }
 #else
 __device__ __forceinline__ void fe_mul(fe& r, const fe& a, const fe& b) { fe_mul32(r, a, b); }
 __device__ __forceinline__ void fe_sqr(fe& r, const fe& a) { fe_sqr32(r, a); }
@@ -367,20 +373,23 @@ static __device__ __noinline__ void fe_inv(fe& r, const fe& a) {
 }
 
 // The unique representative in [0, p). Inputs are < 2^256 = 2p + 38, so at most two subtractions.
+// Fold bit 255 first (w < 2^255 + 19), then w >= p exactly when s = w + 19 >= 2^255,
+// and then w - p = s - 2^255: one carry chain and a select, no compares.
 __device__ __forceinline__ void fe_canon(fe& r, const fe& a) {
-    const uint64_t P[4] = { 0xFFFFFFFFFFFFFFEDull, 0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFFFFull, 0x7FFFFFFFFFFFFFFFull };
-    fe x = a;
+    uint32_t w[8], s[8];
+    fe_split(w, a);
+    const uint32_t k = (0u - (w[7] >> 31)) & 19u;
+    w[7] &= 0x7FFFFFFFu;
+    ED_ADD_SMALL(w, k);                                  // < 2^255 + 19
+    asm("add.cc.u32 %0, %8, 19; addc.cc.u32 %1, %9, 0; addc.cc.u32 %2, %10, 0; addc.cc.u32 %3, %11, 0;"
+        "addc.cc.u32 %4, %12, 0; addc.cc.u32 %5, %13, 0; addc.cc.u32 %6, %14, 0; addc.u32 %7, %15, 0;"
+        : "=r"(s[0]), "=r"(s[1]), "=r"(s[2]), "=r"(s[3]), "=r"(s[4]), "=r"(s[5]), "=r"(s[6]), "=r"(s[7])
+        : "r"(w[0]), "r"(w[1]), "r"(w[2]), "r"(w[3]), "r"(w[4]), "r"(w[5]), "r"(w[6]), "r"(w[7]));
+    const uint32_t m = 0u - (s[7] >> 31);                // all ones when w >= p
+    s[7] &= 0x7FFFFFFFu;
     #pragma unroll
-    for (int pass = 0; pass < 2; ++pass) {
-        uint64_t t[4], br = 0;
-        #pragma unroll
-        for (int i = 0; i < 4; ++i) t[i] = sbb(x.v[i], P[i], br);
-        if (!br) {                                       // x >= p
-            #pragma unroll
-            for (int i = 0; i < 4; ++i) x.v[i] = t[i];
-        }
-    }
-    r = x;
+    for (int i = 0; i < 8; ++i) w[i] = (s[i] & m) | (w[i] & ~m);
+    fe_join(r, w);
 }
 
 __device__ __forceinline__ void ge_identity(ge& r) {

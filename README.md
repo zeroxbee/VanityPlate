@@ -7,15 +7,15 @@ Personalized plates for your wallets.
 - **12 coins in one:** Bitcoin (legacy and SegWit), Ethereum and every EVM
   chain, Tron, Litecoin, Dogecoin, Cosmos chains, Monero, Solana, Stellar,
   Algorand and MultiversX.
-- **Tor onion services:** v3 `.onion` addresses with your prefix, ~10 Gkey/s
-  (8 characters in about 2 minutes); it writes the key folder Tor reads.
+- **Tor onion services:** v3 `.onion` addresses with your prefix, ~11 Gkey/s
+  (8 characters in under 2 minutes); it writes the key folder Tor reads.
 - **Nostr keys:** `npub1…` public keys with your start and end, ~40 G npubs/s
   (8 characters in about 30 seconds), with the `nsec` for your Nostr client.
 - **Start and end patterns:** the beginning, the end or both, with `_` wildcards
   anywhere. Ends include the checksum characters, so you get real address ends.
   Monero too: its end is searched with a view key of its own, so start + end
   costs about the sum of the two, not the product.
-- **Fast:** ~7 Gkey/s for Bitcoin and ~10 for Monero on an RTX 5080 (table below).
+- **Fast:** ~7 Gkey/s for Bitcoin and ~11 for Monero on an RTX 5080 (table below).
 - **Your keys stay yours:** secrets come from your operating system's
   cryptographic generator, and for most coins (all but Solana, Stellar, Algorand
   and MultiversX) the GPU only ever sees a public key. Or bring your own public
@@ -44,20 +44,20 @@ start: 8-12 fixed chars, end: 8-11), the same on Windows and Linux within 1%:
 --------------------------------------------
 Coin    Start            End
 --------------------------------------------
-BTC     7.020 Gkey/s     6.106 Gkey/s
-BC1Q    6.951 Gkey/s     7.033 Gkey/s
-ETH     3.007 Gkey/s     (as start)
-TRX     3.048 Gkey/s     2.695 Gkey/s
-LTC     7.047 Gkey/s     6.150 Gkey/s
-DOGE    7.043 Gkey/s     6.150 Gkey/s
-ATOM    6.942 Gkey/s     7.021 Gkey/s
-XMR     10.11 Gkey/s     9.118 Gkey/s
-SOL     535.9 Mkey/s     517.3 Mkey/s
-XLM     535.8 Mkey/s     520.3 Mkey/s
-ALGO    535.4 Mkey/s     520.3 Mkey/s
-EGLD    535.6 Mkey/s     512.1 Mkey/s
-ONION   10.019 Gkey/s    (prefixes only)
-NPUB    38.256 Gkey/s    37.439 Gkey/s
+BTC     7.171 Gkey/s     6.185 Gkey/s
+BC1Q    7.052 Gkey/s     7.042 Gkey/s
+ETH     3.049 Gkey/s     (as start)
+TRX     3.085 Gkey/s     2.728 Gkey/s
+LTC     7.183 Gkey/s     6.277 Gkey/s
+DOGE    7.173 Gkey/s     6.278 Gkey/s
+ATOM    7.047 Gkey/s     7.040 Gkey/s
+XMR     10.893 Gkey/s    9.702 Gkey/s
+SOL     574.3 Mkey/s     554.4 Mkey/s
+XLM     574.8 Mkey/s     559.4 Mkey/s
+ALGO    575.1 Mkey/s     559.2 Mkey/s
+EGLD    574.7 Mkey/s     559.1 Mkey/s
+ONION   10.859 Gkey/s    (prefixes only)
+NPUB    39.062 Gkey/s    38.421 Gkey/s
 --------------------------------------------
 ```
 
@@ -194,9 +194,9 @@ reads. Copy them into your onion service's `HiddenServiceDir` (Tor needs only
 `hs_ed25519_secret_key`; keep it secret, owner-readable only) and restart Tor.
 
 The first 51 characters of an onion address are the public key itself, so
-prefixes need no hashing at all: ~10 Gkey/s on an RTX 5080, about 2 minutes for
-8 characters, an hour for 9. Prefixes only (up to 34 characters, `a-z` and
-`2-7`, `_` = any): the last characters are a checksum, and an address always
+prefixes need no hashing at all: ~11 Gkey/s on an RTX 5080, under 2 minutes for
+8 characters, about an hour for 9. Prefixes only (up to 34 characters, `a-z`
+and `2-7`, `_` = any): the last characters are a checksum, and an address always
 ends in `d`. A recognizable prefix isn't proof of identity: people should still
 check the whole address.
 
