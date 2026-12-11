@@ -2,4 +2,4 @@
 // Copyright (C) 2026 zeroxbee
 #pragma once
 // VanityPlate version: the only place the number lives.
-#define VANITY_VERSION "6.7.0"
+#define VANITY_VERSION "6.8.0"

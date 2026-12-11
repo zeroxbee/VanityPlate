@@ -36,6 +36,8 @@ static void printUsage(const char* name) {
     std::cout << "      --coin <name>        Coin / address type (required): btc (legacy 1...), bc1q (SegWit)," << std::endl;
     std::cout << "                           eth (also every EVM chain: BNB, Polygon, Arbitrum, Base, ...)," << std::endl;
     std::cout << "                           trx (Tron T...), ltc (Litecoin L...), doge (Dogecoin D...)," << std::endl;
+    std::cout << "                           dash (X...), dgb (DigiByte D...), rvn (Ravencoin R...), ppc (Peercoin P...)," << std::endl;
+    std::cout << "                           rdd (Reddcoin R...), ltc1q (Litecoin SegWit ltc1q...)," << std::endl;
     std::cout << "                           xmr (Monero 4..., ed25519; -z = the seed's affine x || y)," << std::endl;
     std::cout << "                           sol (Solana), xlm (Stellar G...), algo (Algorand), egld (MultiversX erd1...):" << std::endl;
     std::cout << "                           ed25519 seeds; -z = a 64-hex master secret;" << std::endl;
@@ -49,10 +51,12 @@ static void printUsage(const char* name) {
     std::cout << "                           Shorter patterns are padded with _, e.g. 1Moon or 1Moon___dead;" << std::endl;
     std::cout << "                           one . fills with _ so the rest is the address end: .dead, 1Moon.dead" << std::endl;
     std::cout << "                           (every coin except XMR; end chars of Base58 coins cost ~half speed)" << std::endl;
-    std::cout << "                           BTC: up to 34 Base58 chars; TRX / LTC / DOGE: the same, starting T / L / D" << std::endl;
+    std::cout << "                           BTC: up to 34 Base58 chars; TRX / LTC / DOGE / DASH / DGB / RVN / PPC / RDD:" << std::endl;
+    std::cout << "                           the same, starting T / L / D / X / D / R / P / R" << std::endl;
     std::cout << "                           ETH: up to 40 hex chars (0x optional)" << std::endl;
     std::cout << "                           BC1Q: up to 42 chars, bc1q + 32 data chars + 6 checksum chars (. = the real end);" << std::endl;
     std::cout << "                           the bc1q / erd1 lead is optional (dead = bc1qdead)" << std::endl;
+    std::cout << "                           LTC1Q: like BC1Q, ltc1q + 32 data chars + 6 checksum chars (ltc1q optional)" << std::endl;
     std::cout << "                           ATOM: like BC1Q, <hrp>1 + 32 data chars + 6 checksum chars" << std::endl;
     std::cout << "                           NPUB: npub1 + 52 data chars + 6 checksum chars (npub1 optional)" << std::endl;
     std::cout << "                           XMR: up to the first 11 chars (4...); SOL: up to the first 20 chars" << std::endl;
@@ -208,12 +212,14 @@ static int engineMain(int argc, char* argv[]) {
 
     // Validate
     for (auto& ch : coinName) ch = (char)tolower((unsigned char)ch);
-    static const char* kCoins[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion", "npub" };
+    static const char* kCoins[kCoinCount] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld",
+                                              "atom", "onion", "npub", "dash", "dgb", "rvn", "ppc", "rdd", "ltc1q" };
     int coinIdx = -1;
-    for (int c = 0; c < 14; ++c) if (coinName == kCoins[c]) coinIdx = c;
+    for (int c = 0; c < kCoinCount; ++c) if (coinName == kCoins[c]) coinIdx = c;
     if (coinIdx < 0) {
-        std::cerr << (coinName.empty() ? std::string("Error: --coin is required (btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion, npub)")
-                                       : "Error: unknown coin '" + coinName + "' (use btc, bc1q, eth, trx, ltc, doge, xmr, sol, xlm, algo, egld, atom, onion or npub)") << std::endl;
+        const std::string list = "btc, bc1q, eth, trx, ltc, ltc1q, doge, dash, dgb, rvn, ppc, rdd, xmr, sol, xlm, algo, egld, atom, onion, npub";
+        std::cerr << (coinName.empty() ? "Error: --coin is required (" + list + ")"
+                                       : "Error: unknown coin '" + coinName + "' (use " + list + ")") << std::endl;
         printUsage(argv[0]);
         return 1;
     }

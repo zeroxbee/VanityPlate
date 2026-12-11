@@ -37,7 +37,14 @@
 //   ONION = Tor v3 onion service address (base32 of the ed25519 key; kernels_onion.cu),
 //   NPUB = Nostr public key (npub1..., bech32 of the secp256k1 x coordinate, no
 //   hash; coin_npub.cuh).
-enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM, ONION, NPUB };
+//   DASH (X...), DGB = DigiByte (D..., Dogecoin's version byte), RVN = Ravencoin (R...),
+//   PPC = Peercoin (P...), RDD = Reddcoin (R...): Bitcoin clones, versioned
+//   Base58Check like LTC (same kernels; the bytes are in b58vParams below),
+//   LTC1Q = Litecoin SegWit v0 P2WPKH (ltc1q...): bc1q with the hrp "ltc".
+// Append only: the order is the -coin index of the engine mode (main.cpp kCoins).
+enum class Coin { BTC, ETH, BC1Q, LTC, DOGE, TRX, XMR, SOL, XLM, ALGO, EGLD, ATOM, ONION, NPUB,
+                  DASH, DGB, RVN, PPC, RDD, LTC1Q };
+constexpr int kCoinCount = 20;
 
 inline const char* coinLabel(Coin c) {
     switch (c) {
@@ -54,6 +61,12 @@ inline const char* coinLabel(Coin c) {
         case Coin::EGLD: return "EGLD";
         case Coin::ONION: return "ONION";
         case Coin::NPUB: return "NPUB";
+        case Coin::DASH: return "DASH";
+        case Coin::DGB:  return "DGB";
+        case Coin::RVN:  return "RVN";
+        case Coin::PPC:  return "PPC";
+        case Coin::RDD:  return "RDD";
+        case Coin::LTC1Q: return "LTC1Q";
         default:         return "ATOM";
     }
 }
@@ -64,14 +77,42 @@ inline bool isSeedEd(Coin c) { return c == Coin::SOL || c == Coin::XLM || c == C
 // ... of those, the ones whose address is the raw key in a 5-bit alphabet.
 inline bool isBitsEd(Coin c) { return c == Coin::XLM || c == Coin::ALGO || c == Coin::EGLD; }
 
-// Base58Check coins with a non-zero version byte, and that byte.
-inline bool isB58v(Coin c) { return c == Coin::LTC || c == Coin::DOGE || c == Coin::TRX; }
-inline uint8_t b58Version(Coin c) { return c == Coin::LTC ? 0x30 : c == Coin::DOGE ? 0x1E : 0x41; }
+// Base58Check coins with a non-zero version byte (Tron and the hash160 clones).
+// version = the P2PKH address byte, wif = the private key byte (0 = no WIF:
+// Tron), from each coin's own chainparams.cpp (base58Prefixes PUBKEY_ADDRESS /
+// SECRET_KEY, mainnet). first = the address's first letter and pos1 = every
+// character possible at position 1: both follow from the version byte (34-digit
+// window [ver * 2^192, (ver+1) * 2^192), one first digit for all of these;
+// tests/reference.py recomputes them). A new clone = one row here + its name in
+// app.cpp / main.cpp + its key lines in verify/coins.cpp + verify.py.
+struct B58vParams { uint8_t version; uint8_t wif; char first; const char* pos1; };
+inline bool isB58v(Coin c) {
+    return c == Coin::LTC || c == Coin::DOGE || c == Coin::TRX || c == Coin::DASH || c == Coin::DGB ||
+           c == Coin::RVN || c == Coin::PPC || c == Coin::RDD;
+}
+inline B58vParams b58vParams(Coin c) {
+    switch (c) {
+        case Coin::LTC:  return { 0x30, 0xB0, 'L', "KLMNPQRSTUVWXYZabcdefghi" };
+        case Coin::DOGE: return { 0x1E, 0x9E, 'D', "56789ABCDEFGHJKLMNPQRSTU" };
+        case Coin::DASH: return { 0x4C, 0xCC, 'X', "abcdefghijkmnopqrstuvwxyz" };
+        case Coin::DGB:  return { 0x1E, 0x80, 'D', "56789ABCDEFGHJKLMNPQRSTU" };   // DOGE's address byte, BTC's WIF byte
+        case Coin::RVN:  return { 0x3C, 0x80, 'R', "9ABCDEFGHJKLMNPQRSTUVWXY" };
+        case Coin::PPC:  return { 0x37, 0xB7, 'P', "89ABCDEFGHJKLMNPQRSTUVWX" };
+        case Coin::RDD:  return { 0x3D, 0xBD, 'R', "YZabcdefghijkmnopqrstuvw" };
+        default:         return { 0x41, 0x00, 'T', "9ABCDEFGHJKLMNPQRSTUVWXYZ" };  // TRX
+    }
+}
+inline uint8_t b58Version(Coin c) { return b58vParams(c).version; }
+// Bech32 P2WPKH (witness version 0, the 'q' after "1"): bc1q and ltc1q, and their hrp.
+inline bool isSegwit(Coin c) { return c == Coin::BC1Q || c == Coin::LTC1Q; }
+inline const char* segwitHrp(Coin c) { return c == Coin::LTC1Q ? "ltc" : "bc"; }
 // Coins whose address hash is hash160 of the compressed key (the rest use keccak of x || y).
-inline bool usesHash160(Coin c) { return c == Coin::BTC || c == Coin::BC1Q || c == Coin::LTC || c == Coin::DOGE || c == Coin::ATOM; }
-// The coin whose GPU kernel / CPU scoring a coin runs: Cosmos addresses carry
-// the same 32 data chars as bc1q (only the prefix and checksum differ).
-inline Coin kernelCoin(Coin c) { return c == Coin::ATOM ? Coin::BC1Q : c; }
+inline bool usesHash160(Coin c) {
+    return c == Coin::BTC || isSegwit(c) || c == Coin::ATOM || (isB58v(c) && c != Coin::TRX);
+}
+// The coin whose GPU kernel / CPU scoring a coin runs: Cosmos and ltc1q
+// addresses carry the same 32 data chars as bc1q (only the prefix and checksum differ).
+inline Coin kernelCoin(Coin c) { return c == Coin::ATOM || c == Coin::LTC1Q ? Coin::BC1Q : c; }
 
 // ============================================================================
 // GPU result struct. With k = seed + foundId*2^192 + offset, the matching

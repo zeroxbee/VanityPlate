@@ -1,11 +1,12 @@
 # VanityPlate
 
-A quite fast CUDA vanity address generator for 12 coins, Tor onion services
+A quite fast CUDA vanity address generator for 16 coins, Tor onion services
 and Nostr keys, with start and end patterns and wallet-importable keys.
 Personalized plates for your wallets.
 
-- **12 coins in one:** Bitcoin (legacy and SegWit), Ethereum and every EVM
-  chain, Tron, Litecoin, Dogecoin, Cosmos chains, Monero, Solana, Stellar,
+- **16 coins in one:** Bitcoin (legacy and SegWit), Ethereum and every EVM
+  chain, Tron, Litecoin (legacy and SegWit), Dogecoin, Dash, DigiByte,
+  Ravencoin, Peercoin, Reddcoin, Cosmos chains, Monero, Solana, Stellar,
   Algorand and MultiversX.
 - **Tor onion services:** v3 `.onion` addresses with your prefix, ~11 Gkey/s
   (8 characters in under 2 minutes); it writes the key folder Tor reads.
@@ -45,20 +46,26 @@ lower:
 --------------------------------------------
 Coin    Start            End
 --------------------------------------------
-BTC     7.257 Gkey/s     6.250 Gkey/s
-BC1Q    7.103 Gkey/s     7.082 Gkey/s
-ETH     3.071 Gkey/s     (as start)
-TRX     3.099 Gkey/s     2.729 Gkey/s
-LTC     7.229 Gkey/s     6.317 Gkey/s
-DOGE    7.227 Gkey/s     6.316 Gkey/s
-ATOM    7.098 Gkey/s     7.080 Gkey/s
-XMR     11.065 Gkey/s    9.822 Gkey/s
-SOL     580.8 Mkey/s     561.0 Mkey/s
-XLM     581.5 Mkey/s     565.8 Mkey/s
-ALGO    581.2 Mkey/s     565.8 Mkey/s
-EGLD    577.0 Mkey/s     562.9 Mkey/s
-ONION   10.964 Gkey/s    (prefixes only)
-NPUB    39.486 Gkey/s    38.863 Gkey/s
+BTC     7.259 Gkey/s     6.249 Gkey/s
+BC1Q    7.105 Gkey/s     7.084 Gkey/s
+ETH     3.082 Gkey/s     (as start)
+TRX     3.093 Gkey/s     2.743 Gkey/s
+LTC     7.228 Gkey/s     6.317 Gkey/s
+LTC1Q   7.100 Gkey/s     7.080 Gkey/s
+DOGE    7.226 Gkey/s     6.316 Gkey/s
+DASH    7.226 Gkey/s     6.315 Gkey/s
+DGB     7.226 Gkey/s     6.315 Gkey/s
+RVN     7.226 Gkey/s     6.314 Gkey/s
+PPC     7.225 Gkey/s     6.315 Gkey/s
+RDD     7.226 Gkey/s     6.314 Gkey/s
+ATOM    7.098 Gkey/s     7.079 Gkey/s
+XMR     11.047 Gkey/s    9.804 Gkey/s
+SOL     579.8 Mkey/s     559.8 Mkey/s
+XLM     580.4 Mkey/s     558.2 Mkey/s
+ALGO    576.2 Mkey/s     561.8 Mkey/s
+EGLD    578.6 Mkey/s     564.8 Mkey/s
+ONION   10.989 Gkey/s    (prefixes only)
+NPUB    39.422 Gkey/s    38.791 Gkey/s
 --------------------------------------------
 ```
 
@@ -68,7 +75,7 @@ Monero at ~55% with 7 and ~2 Gkey/s up to 6, npub at ~14 Gkey/s up to 7.
 
 Your GPU's numbers: `vanityplate -benchmark` measures every coin, start and end
 patterns, and prints a table to share (10 s per test after a 2 s warm-up, about
-6 minutes in all; `-coin btc` for one coin, `-seconds 30` for longer tests,
+8 minutes in all; `-coin btc` for one coin, `-seconds 30` for longer tests,
 `-allgpus` for every GPU at once). Its keys are random and thrown away.
 Please do feel free to share the speeds on your GPU :)
 
@@ -81,6 +88,8 @@ Please do feel free to share the speeds on your GPU :)
 | `eth` | Ethereum and every EVM chain (BNB, Polygon, Arbitrum, Base, …) | `dead`, `.beef` | private key |
 | `trx` | Tron `T…` | `TMoon` | private key |
 | `ltc` / `doge` | Litecoin `L…` / Dogecoin `D…` | `LMoon`, `D.Wow` | private key (WIF, hex) |
+| `ltc1q` | Litecoin SegWit `ltc1q…` | `cafe`, `.cafe` | private key (WIF; Electrum-LTC `p2wpkh:`) |
+| `dash` / `dgb` / `rvn` / `ppc` / `rdd` | Dash `X…`, DigiByte `D…`, Ravencoin `R…`, Peercoin `P…`, Reddcoin `R…` | `XkMoon`, `RMoon` | private key (WIF, hex) |
 | `xmr` | Monero `4…` | `4AMoon`, `.cafe` | spend + view keys |
 | `sol` | Solana | `Moon`, `Moon.moon` | Phantom/Solflare private key, keypair JSON |
 | `xlm` | Stellar `G…` | `GAMOON`, `.MOON` | secret key `S…` |
@@ -92,6 +101,13 @@ Please do feel free to share the speeds on your GPU :)
 
 USDT / USDC live at the address of their chain: ERC-20 / BEP-20 → `eth`,
 TRC-20 → `trx`, SPL → `sol`, and so on.
+
+Dash, DigiByte, Ravencoin, Peercoin and Reddcoin are Bitcoin's design with
+their own address and key bytes, so they run Litecoin's GPU code at Litecoin's
+speed, and `ltc1q` runs bc1q's. The address's first letter is fixed and its
+second is limited (Dash: `Xa…` to `Xz…`; the program says which ones are possible).
+DigiByte's `D…` addresses look like Dogecoin's (the same address byte), but its
+WIF is its own: import it into a DigiByte wallet.
 
 ## Patterns
 

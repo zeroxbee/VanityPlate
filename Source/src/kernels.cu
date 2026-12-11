@@ -608,7 +608,7 @@ void launchStep(
 {
     dim3 grid((count + blockSize - 1) / blockSize);
     dim3 block(blockSize);
-    if (coin == Coin::LTC || coin == Coin::DOGE) {
+    if (isB58v(coin) && coin != Coin::TRX) {          // LTC, DOGE and the other hash160 clones
         if (btcChecksum) vanity_step_b58v_cs<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
         else             vanity_step_b58v<<<grid, block, 0, stream>>>(d_centers, d_result, count, steps, stepBase);
     } else if (coin == Coin::TRX) {
@@ -634,7 +634,7 @@ static const void* stepKernel(Coin coin, bool btcChecksum)
     if (coin == Coin::ETH) return (const void*)vanity_step_eth;
     if (coin == Coin::NPUB) return btcChecksum ? (const void*)vanity_step_npub_cs : (const void*)vanity_step_npub;
     if (coin == Coin::BC1Q) return btcChecksum ? (const void*)vanity_step_bc1q_cs : (const void*)vanity_step_bc1q;
-    if (coin == Coin::LTC || coin == Coin::DOGE)
+    if (isB58v(coin) && coin != Coin::TRX)
         return btcChecksum ? (const void*)vanity_step_b58v_cs : (const void*)vanity_step_b58v;
     if (coin == Coin::TRX)
         return btcChecksum ? (const void*)vanity_step_trx_cs : (const void*)vanity_step_trx;

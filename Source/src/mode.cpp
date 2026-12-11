@@ -166,11 +166,14 @@ static void bech32Tail(Mode& m, const std::string& p, size_t from) {
     }
 }
 
-static Mode bc1qMatching(const std::string& typed) {
-    std::string p = padded(withLead(typed, "bc1q"), 42, "bc1q", 42);   // a . fill reaches the address end
+// ltc1q: the same with the hrp "ltc" (one char longer lead, same data chars).
+static Mode bc1qMatching(Coin coin, const std::string& typed) {
+    const std::string lead = std::string(segwitHrp(coin)) + "1q";
+    const size_t n = lead.size();
+    std::string p = padded(withLead(typed, lead), n + 38, lead.c_str(), n + 38);   // a . fill reaches the address end
     for (auto& c : p) c = (char)tolower((unsigned char)c);
-    if (p.compare(0, 4, "bc1q") != 0)
-        throw std::runtime_error("bc1q pattern must start with bc1q");
+    if (p.compare(0, n, lead) != 0)
+        throw std::runtime_error(lead + " pattern must start with " + lead);
 
     Mode m;
     m.name = "matching";
@@ -178,7 +181,7 @@ static Mode bc1qMatching(const std::string& typed) {
     std::fill(m.data2, m.data2 + VANITY_MAX_PATTERN, uint8_t(0));
     m.size = 32;
     for (size_t i = 0; i < 32; ++i) {
-        const char c = p[4 + i];
+        const char c = p[n + i];
         if (c == WILD) continue;
         const int v = bech32_index(c);
         if (v < 0)
@@ -187,7 +190,7 @@ static Mode bc1qMatching(const std::string& typed) {
         m.data1[i] = 1;
         m.data2[i] = (uint8_t)v;
     }
-    bech32Tail(m, p, 36);
+    bech32Tail(m, p, n + 32);
     m.minScore = 0;
     return m;
 }
@@ -256,11 +259,11 @@ static Mode npubMatching(const std::string& typed) {
     return m;
 }
 
-// ---------------------------------------------------------------- LTC / DOGE / TRX
+// ---------------------------------------------------------------- LTC / DOGE / TRX / the clones
 // Base58 like BTC (same parsing and case rules); position 0 is fixed by the
-// version byte (L / D / T) and must be that letter or a wildcard.
+// version byte (b58vParams: L / D / T / X ...) and must be that letter or a wildcard.
 static Mode b58vMatching(Coin coin, const std::string& typed) {
-    const char first = coin == Coin::LTC ? 'L' : coin == Coin::DOGE ? 'D' : 'T';
+    const char first = b58vParams(coin).first;
     const std::string pattern = padded(typed, 34, coinLabel(coin), 34);
     if (pattern[0] != first && pattern[0] != WILD)
         throw std::runtime_error(std::string(coinLabel(coin)) + " addresses always start with '" + first + "'");
@@ -446,7 +449,7 @@ Mode Mode::matching(Coin coin, const std::string& pattern, const std::string& hr
     if (coin == Coin::SOL) return solMatching(pattern);
     if (isBitsEd(coin)) return bitsMatching(coin, pattern);
     if (coin == Coin::BTC) return btcMatching(pattern);
-    if (coin == Coin::BC1Q) return bc1qMatching(pattern);
+    if (isSegwit(coin)) return bc1qMatching(coin, pattern);
     if (isB58v(coin)) return b58vMatching(coin, pattern);
     return ethMatching(pattern);
 }
@@ -456,7 +459,7 @@ Mode Mode::benchmark(Coin coin) {
     m.name = "benchmark";
     std::fill(m.data1, m.data1 + VANITY_MAX_PATTERN, uint8_t(0));
     std::fill(m.data2, m.data2 + VANITY_MAX_PATTERN, uint8_t(0));
-    m.size = (coin == Coin::BTC || isB58v(coin)) ? 34 : (coin == Coin::BC1Q || coin == Coin::ATOM) ? 32 : (coin == Coin::XMR) ? 11 : (coin == Coin::ONION) ? 34
+    m.size = (coin == Coin::BTC || isB58v(coin)) ? 34 : (isSegwit(coin) || coin == Coin::ATOM) ? 32 : (coin == Coin::XMR) ? 11 : (coin == Coin::ONION) ? 34
            : (coin == Coin::XLM) ? 27 : (coin == Coin::ALGO || coin == Coin::EGLD) ? 25 : 20;   // ETH and SOL: 20
     m.minScore = 0;
     return m;

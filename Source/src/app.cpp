@@ -54,19 +54,22 @@ struct Options {
 
 void usage() {
     std::cout <<
-        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 12 address types, Tor onion services and Nostr keys\n"
+        "VanityPlate " VANITY_VERSION ": GPU vanity addresses for 18 address types, Tor onion services and Nostr keys\n"
         "\n"
         "usage: vanityplate -coin <coin> -matching <pattern> [options]\n"
         "\n"
         "  -coin <coin>       btc (legacy 1...), bc1q (SegWit), eth (also every EVM chain), trx (Tron),\n"
-        "                     ltc (Litecoin), doge (Dogecoin), atom (Cosmos; -hrp for other chains),\n"
+        "                     ltc (Litecoin L...), ltc1q (Litecoin SegWit), doge (Dogecoin), dash (Dash),\n"
+        "                     dgb (DigiByte), rvn (Ravencoin), ppc (Peercoin), rdd (Reddcoin),\n"
+        "                     atom (Cosmos; -hrp for other chains),\n"
         "                     xmr (Monero), sol (Solana), xlm (Stellar), algo (Algorand), egld (MultiversX),\n"
         "                     onion (Tor v3 onion service: writes the key folder Tor reads),\n"
         "                     npub (Nostr public key, npub1...)\n"
         "  -matching <pat>    _ = any character (X is a normal character); short patterns are padded\n"
         "                     with _; one . = the rest is the address end: .dead, 1Moon.dead\n"
         "                     Up to: 40 hex chars (ETH, 0x optional), 34 Base58 chars (BTC, TRX, LTC,\n"
-        "                     DOGE), 42 bech32 chars (bc1q; bc1q is optional), <hrp>1 + 38 (ATOM),\n"
+        "                     DOGE, DASH, DGB, RVN, PPC, RDD), 42 bech32 chars (bc1q; bc1q is optional),\n"
+        "                     43 (ltc1q; ltc1q is optional), <hrp>1 + 38 (ATOM),\n"
         "                     XMR: the first 11 and the last 18 (4AMoon, .cafe, 4AMoon.cafe; an end\n"
         "                     searches a separate view key), 20 before the . and 10 after (SOL),\n"
         "                     56 (XLM: G, A-D, ...), 58 (ALGO), erd1 + 58 (EGLD; erd1 is optional),\n"
@@ -92,13 +95,14 @@ void usage() {
         "  vanityplate -coin btc -matching 1Moon\n"
         "  vanityplate -coin eth -matching .beef          (ends with beef)\n"
         "  vanityplate -coin bc1q -matching cafe\n"
+        "  vanityplate -coin dash -matching XMoon\n"
         "  vanityplate -coin atom -hrp osmo -matching cafe\n"
         "  vanityplate -coin xmr -matching 4AMoon\n"
         "  vanityplate -coin sol -matching Moon.moon      (starts Moon, ends moon)\n"
         "  vanityplate -coin algo -matching MOON.CAFE\n"
         "  vanityplate -coin onion -matching cafe         (cafe....onion)\n"
         "  vanityplate -coin npub -matching cafe.cafe     (npub1cafe...cafe)\n"
-        "  vanityplate -benchmark                        (every coin, ~5 minutes)\n"
+        "  vanityplate -benchmark                        (every coin, ~8 minutes)\n"
         "Every option also works with two dashes (--coin). -z <public key> runs the bare search engine.\n"
         "Check any key it prints on your own: python verify.py <coin> <key>\n";
 }
@@ -148,8 +152,9 @@ int parse(int argc, char* argv[], Options& o) {
 
 bool coinFromName(std::string s, Coin& c) {
     for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch);
-    static const char* names[] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld", "atom", "onion", "npub" };
-    for (int i = 0; i < 14; ++i) if (s == names[i]) { c = (Coin)i; return true; }
+    static const char* names[kCoinCount] = { "btc", "eth", "bc1q", "ltc", "doge", "trx", "xmr", "sol", "xlm", "algo", "egld",
+                                             "atom", "onion", "npub", "dash", "dgb", "rvn", "ppc", "rdd", "ltc1q" };
+    for (int i = 0; i < kCoinCount; ++i) if (s == names[i]) { c = (Coin)i; return true; }
     return false;
 }
 
@@ -169,6 +174,12 @@ const char* coinTitle(Coin c) {
         case Coin::EGLD: return "MultiversX (EGLD)";
         case Coin::ONION: return "Tor onion service (v3 .onion)";
         case Coin::NPUB: return "Nostr public key (npub)";
+        case Coin::DASH: return "Dash";
+        case Coin::DGB:  return "DigiByte (legacy D...)";
+        case Coin::RVN:  return "Ravencoin";
+        case Coin::PPC:  return "Peercoin (legacy P...)";
+        case Coin::RDD:  return "Reddcoin (legacy R...)";
+        case Coin::LTC1Q: return "Litecoin SegWit (ltc1q, P2WPKH)";
     }
     return "?";
 }
@@ -798,6 +809,8 @@ bool pickDevices(const Options& o, std::vector<int>& out) {
 // search path of its own (checksum chars: Base58Check, bech32, the seed coins'
 // end kernel; Monero: the view key search). ETH's end costs what its start does.
 // Long enough to practically never match (odds 1e14+); a match is skipped anyway.
+// The Bitcoin clones run LTC's kernels (ltc1q bc1q's) but get rows of their own:
+// users look for their coin in the table.
 struct BenchCase { Coin coin; const char* start; const char* end; };
 const BenchCase BENCH[] = {
     { Coin::BTC,  "1MoonMoon",    ".MoonMoon" },
@@ -805,7 +818,13 @@ const BenchCase BENCH[] = {
     { Coin::ETH,  "deadbeefcafe", nullptr },
     { Coin::TRX,  "TMoonMoon",    ".MoonMoon" },
     { Coin::LTC,  "LMoonMoon",    ".MoonMoon" },
+    { Coin::LTC1Q, "cafecafeca",  ".cafecafeca" },
     { Coin::DOGE, "DMoonMoon",    ".MoonMoon" },
+    { Coin::DASH, "XMoonMoon",    ".MoonMoon" },
+    { Coin::DGB,  "DMoonMoon",    ".MoonMoon" },
+    { Coin::RVN,  "RMoonMoon",    ".MoonMoon" },
+    { Coin::PPC,  "PMoonMoon",    ".MoonMoon" },
+    { Coin::RDD,  "RMoonMoon",    ".MoonMoon" },
     { Coin::ATOM, "cafecafeca",   ".cafecafeca" },
     { Coin::XMR,  "4AMoonMoon",   ".dEADbeef" },
     { Coin::SOL,  "MoonMoon",     ".MoonMoon" },
@@ -939,7 +958,8 @@ int benchMain(Options& o) {
     Coin only{};
     if (!o.coin.empty()) {
         if (!coinFromName(o.coin, only)) {
-            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
+            std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, ltc1q, doge, dash, dgb, rvn, ppc, rdd, "
+                         "atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
             return 1;
         }
     }
@@ -1017,7 +1037,7 @@ int appMain(int argc, char* argv[]) {
         return 1;
     }
     if (!coinFromName(o.coin, r.coin)) {
-        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, doge, atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
+        std::cerr << "Error: unknown coin '" << o.coin << "' (btc, bc1q, eth, trx, ltc, ltc1q, doge, dash, dgb, rvn, ppc, rdd, atom, xmr, sol, xlm, algo, egld, onion, npub)" << std::endl;
         return 1;
     }
     const Coin coin = r.coin;

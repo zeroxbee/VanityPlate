@@ -8,7 +8,8 @@ anywhere: standard library only, all the math in this one file.
 
   python verify.py <coin> <key> [-hrp osmo] [-address <expected address>]
       Derive the address (and the other import formats) from a private key.
-      <key>: btc / ltc / doge / bc1q: hex or WIF (p2wpkh:WIF too)
+      <key>: btc / bc1q / ltc / ltc1q / doge / dash / dgb / rvn / ppc / rdd:
+                  hex or WIF (p2wpkh:WIF too)
              eth / trx / atom: hex
              npub: the nsec (nsec1...) or hex
              xmr: the secret spend key, as wallets show it (64 hex); for an end
@@ -450,8 +451,14 @@ wrap wreck wrestle wrist write wrong yard year yellow you young youth zebra zero
 """.split()
 
 # ---------------------------------------------------------------- per coin
-WIF_VERSION = {"btc": 0x80, "bc1q": 0x80, "ltc": 0xB0, "doge": 0x9E}
-B58_VERSION = {"btc": 0x00, "ltc": 0x30, "doge": 0x1E}
+# Address and WIF bytes, from each coin's chainparams.cpp (mainnet). Several
+# coins share bytes (DigiByte's addresses use Dogecoin's 0x1E, its WIF is
+# Bitcoin's 0x80), so the coin is always named, never guessed from a key.
+WIF_VERSION = {"btc": 0x80, "bc1q": 0x80, "ltc": 0xB0, "ltc1q": 0xB0, "doge": 0x9E,
+               "dash": 0xCC, "dgb": 0x80, "rvn": 0x80, "ppc": 0xB7, "rdd": 0xBD}
+B58_VERSION = {"btc": 0x00, "ltc": 0x30, "doge": 0x1E,
+               "dash": 0x4C, "dgb": 0x1E, "rvn": 0x3C, "ppc": 0x37, "rdd": 0x3D}
+SEGWIT_HRP = {"bc1q": "bc", "ltc1q": "ltc"}
 COSMOS = ("cosmos", "osmo", "juno", "stars", "akash", "celestia")
 
 
@@ -464,7 +471,7 @@ def secp_address(coin, k, hrp="cosmos"):
         return "0x" + "".join(c.upper() if int(hk[i], 16) >= 8 else c for i, c in enumerate(low))
     if coin == "npub": return bech32("npub", pt[0].to_bytes(32, "big"))   # NIP-19: the x-only key (BIP340)
     h = hash160(compressed(pt))
-    if coin == "bc1q": return bech32("bc", h, witness=0)
+    if coin in SEGWIT_HRP: return bech32(SEGWIT_HRP[coin], h, witness=0)
     if coin == "atom": return bech32(hrp, h)
     return b58check(bytes([B58_VERSION[coin]]) + h)
 
@@ -476,7 +483,7 @@ def secp_lines(coin, k, hrp):
     if coin in WIF_VERSION:
         w = b58check(bytes([WIF_VERSION[coin]]) + k.to_bytes(32, "big") + b"\x01")
         lines.append(("WIF", w))
-        if coin == "bc1q": lines.append(("Electrum import", "p2wpkh:" + w))
+        if coin in SEGWIT_HRP: lines.append(("Electrum import", "p2wpkh:" + w))
     if coin == "atom":
         h = hash160(compressed(ec_mul(k)))
         lines += [("Also on", bech32(c, h)) for c in COSMOS if c != hrp]
@@ -551,7 +558,7 @@ def parse_secp(coin, key):
         k = int.from_bytes(bytes.fromhex(bare), "big")
     else:                               # WIF: version || key || 01 (compressed)
         d = b58check_decode(key)
-        if len(d) not in (33, 34) or d[0] not in (0x80, 0xB0, 0x9E): raise ValueError("not a WIF private key")
+        if len(d) not in (33, 34) or d[0] not in WIF_VERSION.values(): raise ValueError("not a WIF private key")
         if coin in WIF_VERSION and d[0] != WIF_VERSION[coin]: raise ValueError(f"that WIF is not a {coin} key")
         if len(d) == 33: print("Note: this WIF has no compressed flag; the address below is for the compressed key")
         k = int.from_bytes(d[1:33], "big")
@@ -604,7 +611,7 @@ def main(argv):
         print(__doc__); return 2
     coin = args[0].lower()
     try:
-        if coin in ("btc", "bc1q", "eth", "trx", "ltc", "doge", "atom", "npub"):
+        if coin in ("eth", "trx", "atom", "npub") or coin in WIF_VERSION:
             k = parse_secp(coin, args[1])
             if combine:
                 if len(args) < 3: raise ValueError("combine needs <your secret> <offset> [variant]")

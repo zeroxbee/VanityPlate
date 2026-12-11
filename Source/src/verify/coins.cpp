@@ -36,11 +36,11 @@ std::string secpAddressOfPub(Coin coin, const secp::Point& pub, const std::strin
             payload.insert(payload.end(), a.begin(), a.end());
             return base58check(payload);
         }
-        case Coin::BC1Q: {
+        case Coin::BC1Q: case Coin::LTC1Q: {
             std::vector<uint8_t> data = { 0 };                 // witness version 0
             const std::vector<uint8_t> prog = to5bit(hash160(secp::compressed(pub)));
             data.insert(data.end(), prog.begin(), prog.end());
-            return bech32("bc", data);
+            return bech32(coin == Coin::LTC1Q ? "ltc" : "bc", data);
         }
         case Coin::ATOM:
             return bech32(hrp, to5bit(hash160(secp::compressed(pub))));
@@ -48,8 +48,20 @@ std::string secpAddressOfPub(Coin coin, const secp::Point& pub, const std::strin
             const Bytes c = secp::compressed(pub);
             return bech32("npub", to5bit(Bytes(c.begin() + 1, c.end())));
         }
-        default: {                                             // BTC, LTC, DOGE
-            const uint8_t version = coin == Coin::LTC ? 0x30 : coin == Coin::DOGE ? 0x1E : 0x00;
+        default: {                                             // BTC, LTC, DOGE and the other clones
+            // The address bytes written out again here on purpose (not types.h's
+            // b58vParams): this module checks the search's results independently.
+            uint8_t version = 0x00;                            // BTC
+            switch (coin) {
+                case Coin::LTC:  version = 0x30; break;
+                case Coin::DOGE: version = 0x1E; break;
+                case Coin::DASH: version = 0x4C; break;
+                case Coin::DGB:  version = 0x1E; break;        // = Dogecoin's
+                case Coin::RVN:  version = 0x3C; break;
+                case Coin::PPC:  version = 0x37; break;
+                case Coin::RDD:  version = 0x3D; break;
+                default: break;
+            }
             Bytes payload = { version };
             const Bytes h = hash160(secp::compressed(pub));
             payload.insert(payload.end(), h.begin(), h.end());
@@ -79,6 +91,33 @@ std::vector<std::string> secpKeyLines(Coin coin, const U256& priv, const std::st
         case Coin::DOGE:
             lines.push_back("WIF              : " + wif(0x9E, key));
             lines.push_back("  (Dogecoin Core: importprivkey)");
+            break;
+        case Coin::LTC1Q:
+            lines.push_back("WIF              : " + wif(0xB0, key));
+            lines.push_back("Electrum import  : p2wpkh:" + wif(0xB0, key));
+            lines.push_back("  (Electrum-LTC: import the p2wpkh: line; Litecoin Core: the WIF as wpkh(...))");
+            break;
+        case Coin::DASH:
+            lines.push_back("WIF              : " + wif(0xCC, key));
+            lines.push_back("  (Dash Core: Window > Console, importprivkey <WIF>)");
+            break;
+        case Coin::DGB:
+            lines.push_back("WIF              : " + wif(0x80, key));
+            lines.push_back("  (DigiByte Core: Window > Console, importprivkey <WIF>)");
+            lines.push_back("  Note: DigiByte's WIF byte is Bitcoin's (0x80), and its D... addresses use");
+            lines.push_back("  Dogecoin's version byte: import this WIF into a DigiByte wallet, not Dogecoin's.");
+            break;
+        case Coin::RVN:
+            lines.push_back("WIF              : " + wif(0x80, key));
+            lines.push_back("  (Raven Core: Window > Console, importprivkey <WIF>)");
+            break;
+        case Coin::PPC:
+            lines.push_back("WIF              : " + wif(0xB7, key));
+            lines.push_back("  (Peercoin wallet: Window > Console, importprivkey <WIF>)");
+            break;
+        case Coin::RDD:
+            lines.push_back("WIF              : " + wif(0xBD, key));
+            lines.push_back("  (Reddcoin Core: Window > Console, importprivkey <WIF>)");
             break;
         case Coin::ETH:
             lines.push_back("  (MetaMask and most EVM wallets: Import account > private key)");

@@ -600,7 +600,7 @@ Dispatcher::Dispatcher(Coin coin, const Mode& mode, uint32_t steps,
             if (m_mode.data1[pos] != 0) m_btcChecksum = true;
     // bc1q / Cosmos: patterns fixing checksum chars (the address end) run the
     // bech32 checksum kernel (coin_bc1q.cuh).
-    if ((m_coin == Coin::BC1Q || m_coin == Coin::ATOM) && m_mode.hasTail()) m_btcChecksum = true;
+    if ((isSegwit(m_coin) || m_coin == Coin::ATOM) && m_mode.hasTail()) m_btcChecksum = true;
     // npub: data chars 32..51 are tail 0..19 (plain bits of x), the checksum chars tail 20..25.
     if (m_coin == Coin::NPUB)
         for (int j = 20; j < 26; ++j) if (m_mode.tail1[j]) m_btcChecksum = true;
@@ -937,12 +937,12 @@ void Dispatcher::allocateDevice() {
         uploadPrefixGate(nullptr, nullptr, 0, 0);
         if (m_btcChecksum) {                              // bc1q / Cosmos with checksum chars
             // polymod state after the hrp expansion (+ bc1q's witness version 0)
-            const std::string hrp = m_coin == Coin::BC1Q ? std::string("bc") : m_mode.hrp;
+            const std::string hrp = isSegwit(m_coin) ? std::string(segwitHrp(m_coin)) : m_mode.hrp;
             std::vector<uint8_t> v;
             for (char c : hrp) v.push_back((uint8_t)(c >> 5));
             v.push_back(0);
             for (char c : hrp) v.push_back((uint8_t)(c & 31));
-            if (m_coin == Coin::BC1Q) v.push_back(0);
+            if (isSegwit(m_coin)) v.push_back(0);
             uint32_t target = 0, mask = 0, dataFixed = 0;
             for (int j = 0; j < 6; ++j)
                 if (m_mode.tail1[j]) {
@@ -1216,7 +1216,7 @@ void Dispatcher::handleResults() {
 // ============================================================================
 std::string Dispatcher::formatAddress(const uint8_t hash[20]) const {
     if (m_coin == Coin::BTC) return btc_base58check(hash);
-    if (m_coin == Coin::BC1Q) return bech32_p2wpkh(hash);
+    if (isSegwit(m_coin)) return bech32_hash160(segwitHrp(m_coin), hash, 0);
     if (m_coin == Coin::ATOM) return bech32_hash160(m_mode.hrp, hash, -1);
     if (m_coin == Coin::NPUB) {                          // x's top 20 bytes: the first 32 data chars
         std::string out = "npub1";
@@ -1410,7 +1410,7 @@ void Dispatcher::prepare() {
         std::cout << "Note: no CPU worker for " << coinLabel(m_coin) << " (the GPU is >100x faster); -c ignored" << std::endl;
         m_useCpu = false;
     }
-    if (m_useCpu && (m_coin == Coin::BC1Q || m_coin == Coin::ATOM) && m_btcChecksum) {
+    if (m_useCpu && (isSegwit(m_coin) || m_coin == Coin::ATOM) && m_btcChecksum) {
         std::cout << "Note: no CPU worker for checksum patterns (the GPU is >100x faster); -c ignored" << std::endl;
         m_useCpu = false;
     }
